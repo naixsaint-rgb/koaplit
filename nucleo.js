@@ -154,9 +154,9 @@ function estadoInicial() {
     personas: [],   // {id, nombre, emoji, mod}
     grupos: [],     // {id, nombre, emoji, miembros[], moneda, repartoDef, mod}
     gastos: [],     // {id, grupoId, desc, importe, moneda, importeOriginal, tasa, pagadoPor, partes{pid:minor}, reparto{tipo,participantes,datos}, categoria, fecha, items[], mod}
-    pagos: [],      // {id, grupoId, de, para, importe, metodo, fecha, mod}
+    pagos: [],      // {id, grupoId, de, para, importe, metodo, fecha, mes, mod} — mes (YYYY-MM): a qué mes paga; null = pago antiguo
     recurrentes: [],// {id, grupoId, plantilla{desc,importe,categoria,pagadoPor,partes,reparto}, frecuencia, proxima, activo, mod}
-    objetivos: [],  // {id, nombre, emoji, meta, fechaLimite, aportes[], completadoEl, mod}
+    objetivos: [],  // {id, nombre, emoji, meta, fechaLimite, aportes[], completadoEl, reinicioEl, logros[{id,el,importe}], mod}
     retos: [],      // {id, nombre, emoji, importePorCheck, checksMeta, modo, checks[], objetivoId, estado, finalizadoEl, mod}
     portadasMes: {},// {"grupoId·YYYY-MM": {dataUrl, subidoPor, mod}} — foto de cabecera de cada mes
     mesesLiquidados: {},// {"liq·grupoId·YYYY-MM": {por, fecha, mod}} — meses saldados; NO borran gastos, solo marcan "en paz"
@@ -290,6 +290,7 @@ function sanearEstado(bruto) {
     e.pagos.push({
       id: p.id, grupoId: grupo.id, de: p.de, para, importe: imp,
       metodo: sTx(p.metodo, 16) || 'efectivo', fecha: vFecha(p.fecha) ? p.fecha : hoyISO(),
+      mes: /^\d{4}-(0[1-9]|1[0-2])$/.test(String(p.mes)) ? p.mes : null,
       mod: vISO(p.mod) ? p.mod : (vISO(p.creadoEl) ? p.creadoEl : ahora())
     });
   }
@@ -336,11 +337,19 @@ function sanearEstado(bruto) {
         creadoEl: vISO(a.creadoEl) ? a.creadoEl : ahora()
       });
     }
+    // veces que la meta se logró y se volvió a poner a cero (cuentan en el resumen del año)
+    const logros = [];
+    for (const l of Array.isArray(o.logros) ? o.logros : []) {
+      if (!l || !vId(l.id) || !vISO(l.el)) continue;
+      logros.push({ id: l.id, el: l.el, importe: Math.max(0, sInt(l.importe)) });
+      if (logros.length >= 50) break;
+    }
     const meta = Math.max(1, sInt(o.meta));
     e.objetivos.push({
       id: o.id, nombre: sTx(o.nombre, 40) || '·', emoji: sEmoji(o.emoji || '🎯'), meta,
       fechaLimite: vFecha(o.fechaLimite) ? o.fechaLimite : null, aportes,
       completadoEl: vISO(o.completadoEl) ? o.completadoEl : null,
+      reinicioEl: vISO(o.reinicioEl) ? o.reinicioEl : null, logros,
       mod: vISO(o.mod) ? o.mod : ahora()
     });
   }
@@ -581,33 +590,84 @@ function etiquetaReparto(g) {
   return t('exacto');
 }
 
-/* ---------- balances ---------- */
-function netosGrupo(gid) {
-  const netos = {};
+/* ---------- balances: cada mes es una cuenta distinta ---------- */
+const mesActualYM = () => hoyISO().slice(0, 7);
+
+/* Netos de cada mes de un grupo: { 'YYYY-MM': { persona: neto } }.
+   Un mes cuenta solo SUS gastos y los pagos hechos para ese mes; lo que se debe
+   en octubre no se suma a lo de noviembre. Un mes liquidado queda a cero.
+   Los pagos antiguos (sin mes) se reparten sobre los meses que aún se deben, del
+   más viejo al más nuevo, como hacía el saldo global; lo que sobre cae en el mes
+   en que se hicieron. */
+function cuentasPorMes(gid) {
   const g = grupo(gid);
-  if (!g) return netos;
-  for (const m of g.miembros) netos[m] = 0;
+  const cuentas = {};
+  if (!g) return cuentas;
+  const asegura = ym => {
+    if (!cuentas[ym]) {
+      cuentas[ym] = {};
+      for (const m of g.miembros) cuentas[ym][m] = 0;
+    }
+    return cuentas[ym];
+  };
+  const suma = (n, pid, v) => { n[pid] = (n[pid] || 0) + v; };
+
   for (const gasto of gastosDe(gid)) {
-    if (mesLiquidado(gid, gasto.fecha.slice(0, 7))) continue; // los meses en paz no cuentan como deuda viva
-    if (netos[gasto.pagadoPor] == null) netos[gasto.pagadoPor] = 0;
-    netos[gasto.pagadoPor] += gasto.importe;
-    for (const [pid, parte] of Object.entries(gasto.partes)) {
-      if (netos[pid] == null) netos[pid] = 0;
-      netos[pid] -= parte;
+    const n = asegura(gasto.fecha.slice(0, 7));
+    suma(n, gasto.pagadoPor, gasto.importe);
+    for (const [pid, parte] of Object.entries(gasto.partes)) suma(n, pid, -parte);
+  }
+  const pagos = pagosDe(gid);
+  const antiguos = pagos.filter(p => !p.mes);
+  for (const p of pagos) {
+    if (!p.mes) { asegura(p.fecha.slice(0, 7)); continue; }
+    const n = asegura(p.mes);
+    suma(n, p.de, p.importe);
+    suma(n, p.para, -p.importe);
+  }
+  const meses = Object.keys(cuentas).sort();
+  antiguos.sort((a, b) => a.fecha.localeCompare(b.fecha) || String(a.mod).localeCompare(String(b.mod)) || a.id.localeCompare(b.id));
+  for (const p of antiguos) {
+    let resta = p.importe;
+    for (const ym of meses) {
+      if (resta <= 0) break;
+      if (mesLiquidado(gid, ym)) continue;
+      const n = cuentas[ym];
+      const cant = Math.min(resta, -(n[p.de] || 0), n[p.para] || 0);
+      if (cant > 0) { suma(n, p.de, cant); suma(n, p.para, -cant); resta -= cant; }
+    }
+    if (resta > 0) {
+      const n = cuentas[p.fecha.slice(0, 7)];
+      suma(n, p.de, resta);
+      suma(n, p.para, -resta);
     }
   }
-  for (const pago of pagosDe(gid)) {
-    if (netos[pago.de] == null) netos[pago.de] = 0;
-    if (netos[pago.para] == null) netos[pago.para] = 0;
-    netos[pago.de] += pago.importe;
-    netos[pago.para] -= pago.importe;
+  for (const ym of meses) {
+    if (mesLiquidado(gid, ym)) for (const k of Object.keys(cuentas[ym])) cuentas[ym][k] = 0;
   }
+  return cuentas;
+}
+
+/* netos de UN mes (todos a 0 si no hay nada) */
+function netoMes(gid, ym) {
+  const c = cuentasPorMes(gid)[ym];
+  if (c) return c;
+  const netos = {};
+  const g = grupo(gid);
+  if (g) for (const m of g.miembros) netos[m] = 0;
   return netos;
 }
 
-function balanceParejaNetoA() {
-  const netos = netosGrupo('pareja');
-  return netos.a || 0;
+function balanceParejaNetoA(ym) {
+  return netoMes('pareja', ym || mesActualYM()).a || 0;
+}
+
+/* meses de un grupo con deuda sin cerrar, del más nuevo al más viejo (cada uno por separado) */
+function mesesPendientes(gid) {
+  const cuentas = cuentasPorMes(gid);
+  return Object.keys(cuentas).sort().reverse()
+    .map(ym => ({ ym, transferencias: simplificarDeudas(cuentas[ym]) }))
+    .filter(m => m.transferencias.length);
 }
 
 /* deudas simplificadas: lista mínima de transferencias */
@@ -686,24 +746,6 @@ function reabrirMes(grupoId, ym) {
   marcarBorrado(clave);
 }
 
-/* balances de UN solo mes (solo sus gastos; ignora pagos globales y liquidaciones) */
-function netosMes(gid, ym) {
-  const netos = {};
-  const g = grupo(gid);
-  if (!g) return netos;
-  for (const m of g.miembros) netos[m] = 0;
-  for (const gasto of gastosDe(gid)) {
-    if (gasto.fecha.slice(0, 7) !== ym) continue;
-    if (netos[gasto.pagadoPor] == null) netos[gasto.pagadoPor] = 0;
-    netos[gasto.pagadoPor] += gasto.importe;
-    for (const [pid, parte] of Object.entries(gasto.partes)) {
-      if (netos[pid] == null) netos[pid] = 0;
-      netos[pid] -= parte;
-    }
-  }
-  return netos;
-}
-
 /* redimensiona y comprime una imagen a JPEG pequeño, para caber en localStorage y en el canal de sync */
 function comprimirImagen(archivo) {
   return new Promise((ok, ko) => {
@@ -733,6 +775,20 @@ function comprimirImagen(archivo) {
 
 /* ---------- metas ---------- */
 const aportadoMeta = o => o.aportes.reduce((s, a) => s + a.importe, 0);
+/* vuelve la meta a cero para empezar otra vez. Si ya estaba lograda, queda apuntada
+   en `logros` para que siga contando en el resumen del año. `reinicioEl` hace que
+   los aportes anteriores no vuelvan desde el otro móvil al sincronizar. */
+function reiniciarMeta(o) {
+  const ap = aportadoMeta(o);
+  if (o.completadoEl) {
+    o.logros = (o.logros || []).concat([{ id: uid(), el: o.completadoEl, importe: ap }]).slice(-50);
+  }
+  const ahoraISO = ahora();
+  o.aportes = [];
+  o.completadoEl = null;
+  o.reinicioEl = ahoraISO;
+  o.mod = ahoraISO;
+}
 const aportadoMetaDe = (o, m) => o.aportes.reduce((s, a) => s + (a.miembro === m ? a.importe : 0), 0);
 
 /* ---------- retos ---------- */

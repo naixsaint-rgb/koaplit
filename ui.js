@@ -31,6 +31,7 @@ const METODOS_PAGO = () => [['efectivo', t('efectivo')], ['bizum', t('bizum')], 
 /* ---------- estado de la interfaz ---------- */
 let vistaActual = 'inicio';
 let grupoActivo = 'pareja';
+let mesBalance = null; // mes que se ve en el balance de Inicio (null = el actual)
 let busqueda = '';
 let tmp = {};
 let confirmCb = null;
@@ -306,7 +307,12 @@ function htmlBannerNovedades() {
 }
 
 function vInicio() {
-  const neto = balanceParejaNetoA();
+  const ymAct = mesActualYM();
+  if (!mesBalance || mesBalance > ymAct) mesBalance = ymAct;
+  const ymB = mesBalance;
+  const neto = balanceParejaNetoA(ymB);
+  const pendientes = mesesPendientes('pareja').filter(m => m.ym !== ymB);
+  const hayAnterior = Object.keys(cuentasPorMes('pareja')).some(m => m < ymB);
   const racha = rachaDias();
   const metasActivas = estado.objetivos.filter(o => !o.completadoEl).slice(0, 2);
   const retosActivos = estado.retos.filter(r => r.estado === 'activo');
@@ -323,13 +329,20 @@ function vInicio() {
       <div class="balance-quien">${emojiDe(deudor)} ${t('leDebe', '<b>' + esc(nombre(deudor)) + '</b>', '<b>' + esc(nombre(acreedor)) + '</b>')} ${emojiDe(acreedor)}</div>`;
   }
 
+  const navMes = `<div class="balance-mes">
+      <button type="button" class="balance-flecha" data-action="mes-balance" data-delta="-1" aria-label="${esc(t('mesAnterior'))}"${hayAnterior ? '' : ' disabled'}>‹</button>
+      <span class="balance-mes-nombre">${mesBonito(ymB)}</span>
+      <button type="button" class="balance-flecha" data-action="mes-balance" data-delta="1" aria-label="${esc(t('mesSiguiente'))}"${ymB >= ymAct ? ' disabled' : ''}>›</button>
+    </div>`;
+
   let h = htmlBannerInstalar() + htmlPromptAvisos() + htmlBannerNovedades();
   h += `<div class="saludo-koala"><span class="koala">🐨</span><div class="burbuja">${mensajeKoala()}</div></div>
     <div class="carta carta-balance">
       <div class="nieve-mini" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      ${navMes}
       ${centro}
       <div class="balance-acciones">
-        ${neto !== 0 ? `<button class="btn-suave" data-action="abrir-saldar" data-grupo="pareja">${t('saldar')}</button>` : ''}
+        ${neto !== 0 ? `<button class="btn-suave" data-action="abrir-saldar" data-grupo="pareja" data-ym="${ymB}">${t('saldar')}</button>` : ''}
         <button class="btn-principal" data-action="nuevo-gasto" data-grupo="pareja">${t('anadirGasto')}</button>
       </div>
       <svg class="montes-mini" viewBox="0 0 480 54" preserveAspectRatio="none" aria-hidden="true">
@@ -337,6 +350,16 @@ function vInicio() {
         <path d="M0 54 L90 32 L170 50 L250 20 L340 50 L430 30 L480 54 Z" fill="rgba(111,245,200,.12)"/>
       </svg>
     </div>
+    ${pendientes.length ? `<div class="carta carta-pendientes">
+      <div class="subtitulo" style="margin-top:0">${t('mesesPendientesTitulo')}</div>
+      ${pendientes.slice(0, 6).map(m => {
+        const tr = m.transferencias[0];
+        return `<button type="button" class="pendiente-mes" data-action="mes-balance" data-ym="${m.ym}">
+          <span class="pendiente-mes-nombre">📅 ${mesBonito(m.ym)}</span>
+          <span class="pendiente-mes-deuda">${emojiDe(tr.de)} ${esc(nombre(tr.de))} ${t('debe')} <b>${fmt(tr.importe)}</b></span>
+        </button>`;
+      }).join('')}
+    </div>` : ''}
     <div class="fila-stats">
       <div class="stat menta"><div class="stat-etq">${t('ahorradoJuntos')}</div><div class="stat-num">${fmt(ahorradoJuntos())}</div></div>
       <div class="stat oro"><div class="stat-etq">${t('rachaRetos')}</div><div class="stat-num">${racha} ${racha === 1 ? t('dia') : t('dias')}</div></div>
@@ -439,8 +462,8 @@ function htmlPortadaMes(grupoId, ym) {
 function vGastos() {
   if (!grupo(grupoActivo)) grupoActivo = 'pareja';
   const g = grupo(grupoActivo);
-  const netos = netosGrupo(grupoActivo);
-  const transferencias = simplificarDeudas(netos);
+  const ymAct = mesActualYM();
+  const transferencias = simplificarDeudas(netoMes(grupoActivo, ymAct));
 
   let h = `<h2 class="titulo-vista">${t('gastos')}<small>${t('gastosLema')}</small></h2>`;
 
@@ -454,12 +477,13 @@ function vGastos() {
   // deudas del grupo
   if (transferencias.length) {
     h += `<div class="carta" style="padding:14px 16px">
+      <div class="subtitulo" style="margin:0 0 6px">${t('esteMes')} · ${mesBonito(ymAct)}</div>
       ${transferencias.slice(0, 4).map(tr => `
         <div style="display:flex;align-items:center;gap:8px;font-size:14px;padding:3px 0">
           <span>${emojiDe(tr.de)}</span>
           <span style="flex:1;color:var(--bruma)"><b style="color:var(--nieve)">${esc(nombre(tr.de))}</b> ${t('debe')} <b class="tinta-coral" style="font-family:var(--fuente-num)">${fmtMon(tr.importe, g.moneda)}</b> → <b style="color:var(--nieve)">${esc(nombre(tr.para))}</b></span>
         </div>`).join('')}
-      <button class="btn-suave" style="margin-top:8px" data-action="abrir-saldar" data-grupo="${grupoActivo}">${t('saldar')}</button>
+      <button class="btn-suave" style="margin-top:8px" data-action="abrir-saldar" data-grupo="${grupoActivo}" data-ym="${ymAct}">${t('saldar')}</button>
     </div>`;
   } else if (gastosDe(grupoActivo).length) {
     h += `<div class="carta" style="display:flex;align-items:center;gap:10px;padding:13px 16px">
@@ -472,6 +496,7 @@ function vGastos() {
     <button type="button" data-action="abrir-totales">${t('totales')}</button>
     <button type="button" data-action="abrir-recurrentes">${t('recurrentes')}</button>
     <button type="button" data-action="abrir-csv">${t('importarCSV')}</button>
+    <button type="button" data-action="abrir-capturas">${t('capturasBtn')}</button>
   </div>`;
 
   // búsqueda
@@ -496,6 +521,7 @@ function vGastos() {
     return h;
   }
 
+  const cuentasMes = cuentasPorMes(g.id); // se calcula una vez, no una por mes
   const orden = [...gastos].sort((a, b) => b.fecha.localeCompare(a.fecha) || String(b.mod).localeCompare(String(a.mod)));
   const grupos = {};
   for (const x of orden) (grupos[x.fecha.slice(0, 7)] = grupos[x.fecha.slice(0, 7)] || []).push(x);
@@ -505,7 +531,7 @@ function vGastos() {
     const porPersona = {};
     for (const x of gs) porPersona[x.pagadoPor] = (porPersona[x.pagadoPor] || 0) + x.importe;
     const liq = mesLiquidado(g.id, ym);
-    const transM = simplificarDeudas(netosMes(g.id, ym));
+    const transM = simplificarDeudas(cuentasMes[ym] || {});
     h += `<section class="mes-grupo${liq ? ' mes-en-paz' : ''}">`;
     h += htmlPortadaMes(g.id, ym);
     h += `<div class="mes-cabecera">
@@ -531,7 +557,8 @@ function vGastos() {
       </div>
       <div class="mes-total-personas">
         ${Object.entries(porPersona).map(([pid, v]) => `<span>${emojiDe(pid)} ${esc(nombre(pid))} <b>${fmtMon(v, g.moneda)}</b></span>`).join('')}
-      </div>`;
+      </div>
+      ${liq ? '' : `<button type="button" class="btn-suave btn-bloque mes-capturas" data-action="abrir-capturas" data-ym="${ym}">📸 ${t('capMesBtn')}</button>`}`;
     if (liq) {
       h += `<div class="mes-liq">
         <span class="mes-liq-badge">🕊️ ${t('enPazMes')} · ${fechaBonita(liq.fecha)}</span>
@@ -541,6 +568,7 @@ function vGastos() {
       h += `<div class="mes-deuda">
         ${transM.map(tr => `<span>${emojiDe(tr.de)} <b>${esc(nombre(tr.de))}</b> ${t('debe')} <b class="tinta-coral">${fmtMon(tr.importe, g.moneda)}</b> → <b>${esc(nombre(tr.para))}</b> ${emojiDe(tr.para)}</span>`).join('')}
       </div>
+      <button type="button" class="btn-suave btn-bloque mes-saldar" data-action="abrir-saldar" data-grupo="${g.id}" data-ym="${ym}">${t('saldarMes')}</button>
       <button type="button" class="btn-suave btn-bloque mes-liquidar" data-action="liquidar-mes" data-grupo="${g.id}" data-ym="${ym}">🤝 ${t('liquidarMes')}</button>`;
     } else {
       h += `<div class="mes-deuda mes-deuda-cero">🕊️ ${t('enPazMes')}</div>`;
@@ -919,11 +947,12 @@ function sheetDetalleGasto(g) {
 }
 
 /* ---------- hoja: saldar ---------- */
-function sheetSaldar(grupoId) {
+function sheetSaldar(grupoId, ym) {
   const gr = grupo(grupoId) || grupoPareja();
-  const transferencias = simplificarDeudas(netosGrupo(gr.id));
+  ym = ym || mesActualYM();
+  const transferencias = simplificarDeudas(netoMes(gr.id, ym));
   if (!transferencias.length) { toast(t('sinDeudas')); return; }
-  tmp = { grupoId: gr.id, metodo: 'efectivo' };
+  tmp = { grupoId: gr.id, metodo: 'efectivo', ym };
 
   if (gr.miembros.length === 2 && transferencias.length === 1) {
     const tr = transferencias[0];
@@ -932,7 +961,7 @@ function sheetSaldar(grupoId) {
       ? `<a class="btn-suave btn-bloque" style="margin-bottom:12px;text-decoration:none" target="_blank" rel="noopener"
            href="https://paypal.me/${encodeURIComponent(estado.ajustes.paypal)}/${(tr.importe / factorMoneda(gr.moneda)).toFixed(digitosMoneda(gr.moneda))}${esc(gr.moneda)}">${t('abrirPaypal', esc(estado.ajustes.paypal))}</a>` : '';
     abrirSheet(`
-      <h3 class="sheet-titulo">${t('saldarCuentas')}
+      <h3 class="sheet-titulo">${t('saldarCuentas')} · ${mesBonito(ym)}
         <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
       </h3>
       <p style="color:var(--bruma);font-size:14.5px;margin-bottom:16px">
@@ -952,7 +981,7 @@ function sheetSaldar(grupoId) {
     `);
   } else {
     abrirSheet(`
-      <h3 class="sheet-titulo">${t('saldarCuentas')}
+      <h3 class="sheet-titulo">${t('saldarCuentas')} · ${mesBonito(ym)}
         <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
       </h3>
       <div class="subtitulo" style="margin-top:0">${t('planOptimo', transferencias.length)} ✨</div>
@@ -978,7 +1007,7 @@ function confirmarSaldar() {
   const imp = parseImporteMon($('#imp-saldo').value, gr.moneda);
   if (!imp || imp <= 0) return errorForm(t('importeInvalido'));
   if (imp > tmp.max) return errorForm(t('deudaEs', fmtMon(tmp.max, gr.moneda)));
-  estado.pagos.push({ id: uid(), grupoId: gr.id, de: tmp.de, para: tmp.para, importe: imp, metodo: tmp.metodo, fecha: hoyISO(), mod: ahora() });
+  estado.pagos.push({ id: uid(), grupoId: gr.id, de: tmp.de, para: tmp.para, importe: imp, metodo: tmp.metodo, fecha: hoyISO(), mes: tmp.ym, mod: ahora() });
   guardar(); vibrar(12); cerrarSheet(); render();
   toast(imp === tmp.max ? t('pazTotal') : t('pagoRegistrado'));
 }
@@ -986,7 +1015,7 @@ function confirmarSaldar() {
 /* ---------- hoja: liquidar un mes (marcar en paz sin borrar nada) ---------- */
 function sheetLiquidarMes(grupoId, ym) {
   const gr = grupo(grupoId) || grupoPareja();
-  const transM = simplificarDeudas(netosMes(gr.id, ym));
+  const transM = simplificarDeudas(netoMes(gr.id, ym));
   const total = gastosDe(gr.id).filter(x => x.fecha.slice(0, 7) === ym).reduce((s, x) => s + x.importe, 0);
   tmp = { liqGid: gr.id, liqYm: ym };
   abrirSheet(`
@@ -1141,9 +1170,11 @@ function sheetResumenAno(grupoId) {
   const mesesOrdenados = Object.entries(porMesAno).sort((a, b) => b[1] - a[1]);
   const mesTop = mesesOrdenados[0];
   const metasLogradasAno = estado.objetivos.filter(o => o.completadoEl && o.completadoEl.slice(0, 4) === tot.anoActual);
+  const logrosAno = estado.objetivos.flatMap(o => o.logros || []).filter(l => l.el.slice(0, 4) === tot.anoActual);
   const retosCompletadosAno = estado.retos.filter(r => r.estado === 'completado' && r.finalizadoEl && r.finalizadoEl.slice(0, 4) === tot.anoActual);
   const racha = rachaDias();
-  const ahorroTotalAno = metasLogradasAno.reduce((s, o) => s + aportadoMeta(o), 0) + retosCompletadosAno.reduce((s, r) => s + ahorroReto(r), 0);
+  const ahorroTotalAno = metasLogradasAno.reduce((s, o) => s + aportadoMeta(o), 0) + logrosAno.reduce((s, l) => s + l.importe, 0)
+    + retosCompletadosAno.reduce((s, r) => s + ahorroReto(r), 0);
 
   // agenda: cada mes del año con su foto, su total y si está liquidado
   const agendaHtml = Object.keys(porMesAno).sort((a, b) => b.localeCompare(a)).map(ym => {
@@ -1169,7 +1200,7 @@ function sheetResumenAno(grupoId) {
       <div class="resumen-hero-sub">en ${esc(nombreGrupo(gr))} durante ${tot.anoActual}</div>
     </div>
     <div class="fila-stats" style="margin:12px 0">
-      <div class="stat menta"><div class="stat-etq">🏆 Metas logradas</div><div class="stat-num">${metasLogradasAno.length}</div></div>
+      <div class="stat menta"><div class="stat-etq">🏆 Metas logradas</div><div class="stat-num">${metasLogradasAno.length + logrosAno.length}</div></div>
       <div class="stat oro"><div class="stat-etq">🔥 Racha actual</div><div class="stat-num">${racha} ${racha === 1 ? 'día' : 'días'}</div></div>
     </div>
     ${catTop ? `<div class="carta" style="display:flex;align-items:center;gap:12px;padding:14px 16px">
@@ -1246,6 +1277,153 @@ function importarCSVConfirmar() {
   csvFilas = null;
   guardar(); cerrarSheet(); render();
   toast(t('csvImportado', n));
+}
+
+/* ---------- hoja: importar movimientos desde capturas de la tarjeta ---------- */
+function sheetCapturas(ym) {
+  const gr = grupo(grupoActivo) || grupoPareja();
+  tmp = {
+    grupoId: gr.id, ym: ym || mesActualYM(), ymFijo: !!ym,
+    pagadoPor: gr.miembros.includes(disp.yo) ? disp.yo : gr.miembros[0],
+    capMovs: [], capLeido: false
+  };
+  abrirSheet(`
+    <h3 class="sheet-titulo">${t('capTitulo')}
+      <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
+    </h3>
+    <p class="nota-form">${t('capAyuda')}</p>
+    <div class="campo"><label for="mes-captura">${t('capMes')}</label>
+      <input id="mes-captura" type="month" value="${tmp.ym}" max="${mesActualYM()}"></div>
+    <div class="campo"><label>${t('quienPago')}</label>${segPersonas('seg-cap-pagador', gr.miembros, tmp.pagadoPor, 'elegir-cap-pagador')}</div>
+    <button type="button" class="btn-suave btn-bloque" id="btn-captura" data-action="elegir-capturas">${t('capElegir')}</button>
+    <div id="zona-captura" style="margin-top:14px"></div>
+    <input type="file" id="fotos-captura" accept="image/*" multiple hidden>
+  `);
+}
+
+/* ¿ya hay un gasto igual anotado? (misma cantidad el mismo día, o ese mes si la captura no trae fecha) */
+function capturaYaAnotada(gr, m) {
+  return gastosDe(gr.id).some(g => g.importe === m.importe && (m.fecha ? g.fecha === m.fecha : g.fecha.slice(0, 7) === tmp.ym));
+}
+/* se marcan solos los gastos (no ingresos) de ese mes que aún no están anotados */
+function preseleccionarCaptura() {
+  const gr = grupo(tmp.grupoId);
+  for (const m of tmp.capMovs) {
+    m.dup = capturaYaAnotada(gr, m);
+    m.sel = !m.ingreso && !m.dup && (!m.fecha || m.fecha.slice(0, 7) === tmp.ym);
+  }
+}
+function htmlFilaCaptura(m, i, gr) {
+  const otroMes = m.fecha && m.fecha.slice(0, 7) !== tmp.ym;
+  const etiquetas = [m.fecha ? fechaBonita(m.fecha) : t('capSinFecha'), m.ingreso ? t('capIngreso') : '',
+    m.dup ? t('capYaEsta') : '', otroMes ? t('capOtroMes') : ''].filter(Boolean).join(' · ');
+  return `<div class="cap-fila${m.sel ? '' : ' cap-off'}">
+    <input type="checkbox" class="cap-check" data-action-check="mov-captura" data-idx="${i}" ${m.sel ? 'checked' : ''} aria-label="${esc(m.desc)}">
+    <span class="cap-cuerpo">
+      <input type="text" class="cap-desc" data-cap="desc" data-idx="${i}" maxlength="60" value="${esc(m.desc)}" autocomplete="off">
+      <small>${esc(etiquetas)}</small>
+    </span>
+    <input type="text" class="cap-imp" data-cap="imp" data-idx="${i}" inputmode="decimal" value="${aDecimalMon(m.importe, gr.moneda)}" autocomplete="off">
+  </div>`;
+}
+function pintarCapturas() {
+  const zona = $('#zona-captura');
+  if (!zona) return;
+  const gr = grupo(tmp.grupoId);
+  const movs = tmp.capMovs || [];
+  if (!movs.length) { zona.innerHTML = tmp.capLeido ? `<p class="error-form">${t('capVacio')}</p>` : ''; return; }
+  zona.innerHTML = `
+    <div class="cap-cab"><span>${t('capDetectados', movs.length)}</span>
+      <span><button type="button" class="cap-mini" data-action="cap-todos">${t('capTodos')}</button><button type="button" class="cap-mini" data-action="cap-ninguno">${t('capNinguno')}</button></span>
+    </div>
+    ${movs.map((m, i) => htmlFilaCaptura(m, i, gr)).join('')}
+    <p class="nota-form" style="margin-top:10px">${t('capNota')}</p>
+    <button type="button" class="btn-principal btn-bloque" id="btn-cap-anadir" data-action="cap-anadir"></button>`;
+  actualizarPieCaptura();
+}
+function actualizarPieCaptura() {
+  const b = $('#btn-cap-anadir');
+  if (!b) return;
+  const gr = grupo(tmp.grupoId);
+  const sel = (tmp.capMovs || []).filter(m => m.sel);
+  const total = sel.reduce((x, m) => x + m.importe, 0);
+  b.disabled = !sel.length;
+  b.textContent = sel.length ? t('capAnadir', sel.length, mesBonito(tmp.ym), fmtMon(total, gr.moneda)) : t('capAnadirNada');
+}
+
+async function procesarCapturas(archivos) {
+  const gr = grupo(tmp.grupoId);
+  const btn = $('#btn-captura');
+  if (!gr || !btn || !archivos.length) return;
+  btn.disabled = true;
+  btn.textContent = t('cargandoOCR');
+  const leidos = [];
+  const vistos = new Set();
+  try {
+    for (let i = 0; i < archivos.length; i++) {
+      const res = await window.OCR.leerMovimientos(archivos[i], gr.moneda, p => {
+        if (btn.isConnected) btn.textContent = t('capLeyendo', i + 1, archivos.length, p);
+      });
+      if (!btn.isConnected) return; // la hoja se cerró mientras tanto
+      // capturas que se solapan: lo que ya salió en otra captura no se repite
+      const deEsta = new Set();
+      for (const m of res.movimientos) {
+        const clave = (m.fecha || '') + '|' + m.desc.toLowerCase() + '|' + m.importe;
+        if (vistos.has(clave)) continue;
+        deEsta.add(clave);
+        leidos.push(m);
+      }
+      deEsta.forEach(c => vistos.add(c));
+    }
+    tmp.capLeido = true;
+    tmp.capMovs = (tmp.capMovs || []).concat(leidos);
+    if (!tmp.ymFijo) {
+      // si no se pidió un mes concreto, se propone el que más sale en las fechas leídas
+      const cuenta = {};
+      for (const m of tmp.capMovs) if (m.fecha) cuenta[m.fecha.slice(0, 7)] = (cuenta[m.fecha.slice(0, 7)] || 0) + 1;
+      const top = Object.entries(cuenta).sort((a, b) => b[1] - a[1])[0];
+      if (top && top[0] <= mesActualYM()) {
+        tmp.ym = top[0];
+        const inp = $('#mes-captura');
+        if (inp) inp.value = tmp.ym;
+      }
+    }
+    preseleccionarCaptura();
+    pintarCapturas();
+  } catch (err) {
+    toast(t('capError'));
+  } finally {
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = t('capElegir'); }
+  }
+}
+
+function anadirCapturas() {
+  const gr = grupo(tmp.grupoId);
+  if (!gr || !tmp.capMovs) return;
+  if (mesLiquidado(gr.id, tmp.ym)) { toast(t('capMesLiquidado')); return; }
+  // por si algún campo se editó y aún no se soltó
+  document.querySelectorAll('#zona-captura .cap-fila').forEach(fila => {
+    const m = tmp.capMovs[+fila.querySelector('.cap-check').dataset.idx];
+    if (!m) return;
+    m.desc = fila.querySelector('.cap-desc').value.trim().slice(0, 60);
+    const v = parseImporteMon(fila.querySelector('.cap-imp').value, gr.moneda);
+    if (v && v > 0) m.importe = v;
+  });
+  const elegidos = tmp.capMovs.filter(m => m.sel && m.importe > 0);
+  if (!elegidos.length) return;
+  for (const m of elegidos) {
+    const fecha = m.fecha && m.fecha.slice(0, 7) === tmp.ym ? m.fecha : tmp.ym + '-01';
+    estado.gastos.push({
+      id: uid(), grupoId: gr.id, desc: m.desc || nombreCategoria('📦'), importe: m.importe, moneda: gr.moneda,
+      importeOriginal: m.importe, tasa: 1, pagadoPor: tmp.pagadoPor,
+      partes: calcularPartes('mitad', gr.miembros, {}, m.importe, tmp.pagadoPor),
+      reparto: { tipo: 'mitad', participantes: gr.miembros.slice(), datos: {} },
+      categoria: '📦', fecha, items: [], mod: ahora()
+    });
+  }
+  const ym = tmp.ym;
+  guardar(); vibrar(12); cerrarSheet(); render();
+  toast(t('capAnadidos', elegidos.length, mesBonito(ym)));
 }
 
 /* ---------- hoja: grupo (crear / editar) ---------- */
@@ -1409,6 +1587,12 @@ function sheetDetalleMeta(o) {
       ${!o.completadoEl ? `<button class="btn-principal" data-action="abrir-aporte" data-id="${o.id}">${t('aportarA').split(' ')[0]} ${t('aportar').replace('＋ ', '')}</button>`
         : `<span class="insignia-completada" style="flex:1;justify-content:center;padding:12px">${t('metaConseguidaSheet')}</span>`}
     </div>
+    ${o.completadoEl ? `<div class="acciones-sheet" style="margin-top:10px">
+      <button class="btn-principal" data-action="reiniciar-meta" data-id="${o.id}">${t('reiniciarMeta')}</button>
+      <button class="btn-suave btn-peligro" data-action="eliminar-meta" data-id="${o.id}" aria-label="${esc(t('eliminar'))}">🗑️</button>
+    </div>` : (o.aportes.length ? `<div class="acciones-sheet" style="margin-top:10px">
+      <button class="btn-suave" data-action="reiniciar-meta" data-id="${o.id}">${t('ponerACero')}</button>
+    </div>` : '')}
   `);
 }
 
@@ -1882,7 +2066,7 @@ const acciones = {
   },
 
   // saldar
-  'abrir-saldar': b => sheetSaldar(b.dataset.grupo || grupoActivo),
+  'abrir-saldar': b => sheetSaldar(b.dataset.grupo || grupoActivo, b.dataset.ym),
   'confirmar-saldar': () => confirmarSaldar(),
 
   // liquidar un mes (marcar en paz; nunca borra gastos)
@@ -1898,14 +2082,26 @@ const acciones = {
     guardar(); vibrar(10); render();
     toast(t('mesReabierto'));
   },
+  'mes-balance': b => {
+    const ymAct = mesActualYM();
+    if (b.dataset.ym) mesBalance = b.dataset.ym;
+    else {
+      const [a, m] = (mesBalance || ymAct).split('-').map(Number);
+      const d = new Date(a, m - 1 + (+b.dataset.delta), 1);
+      mesBalance = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    }
+    if (mesBalance > ymAct) mesBalance = ymAct;
+    render();
+  },
   'elegir-metodo': b => { tmp.metodo = b.dataset.valor; marcarActivo(b); },
   'registrar-transferencia': b => {
     const tr = tmp.transferencias && tmp.transferencias[+b.dataset.idx];
     const gr = grupo(tmp.grupoId);
     if (!tr || !gr) return;
-    estado.pagos.push({ id: uid(), grupoId: gr.id, de: tr.de, para: tr.para, importe: tr.importe, metodo: tmp.metodo || 'efectivo', fecha: hoyISO(), mod: ahora() });
+    const ym = tmp.ym;
+    estado.pagos.push({ id: uid(), grupoId: gr.id, de: tr.de, para: tr.para, importe: tr.importe, metodo: tmp.metodo || 'efectivo', fecha: hoyISO(), mes: ym, mod: ahora() });
     guardar(); vibrar(12); render();
-    sheetSaldar(gr.id);
+    sheetSaldar(gr.id, ym);
     toast(t('pagoRegistrado'));
   },
 
@@ -1923,6 +2119,12 @@ const acciones = {
     guardar(); sheetRecurrentes();
   },
   'abrir-csv': () => sheetCSV(),
+  'abrir-capturas': b => sheetCapturas(b && b.dataset ? b.dataset.ym : null),
+  'elegir-capturas': () => { const f = $('#fotos-captura'); if (f) f.click(); },
+  'elegir-cap-pagador': b => { tmp.pagadoPor = b.dataset.valor; marcarActivo(b); },
+  'cap-todos': () => { (tmp.capMovs || []).forEach(m => { m.sel = true; }); pintarCapturas(); },
+  'cap-ninguno': () => { (tmp.capMovs || []).forEach(m => { m.sel = false; }); pintarCapturas(); },
+  'cap-anadir': () => anadirCapturas(),
   'elegir-csv': () => { const f = $('#archivo-csv'); if (f) f.click(); },
   'elegir-csv-pagador': b => { tmp.pagadoPor = b.dataset.valor; marcarActivo(b); },
   'importar-csv-confirmar': () => importarCSVConfirmar(),
@@ -1982,6 +2184,15 @@ const acciones = {
   'abrir-meta': b => { const o = estado.objetivos.find(x => x.id === b.dataset.id); if (o) sheetDetalleMeta(o); },
   'editar-meta': b => { const o = estado.objetivos.find(x => x.id === b.dataset.id); if (o) sheetMeta(o); },
   'guardar-meta': () => guardarMeta(),
+  'reiniciar-meta': b => {
+    const o = estado.objetivos.find(x => x.id === b.dataset.id);
+    if (!o) return;
+    sheetConfirmar('🔄 ' + t('reiniciarTitulo'), o.completadoEl ? t('reiniciarLograda') : t('reiniciarActiva'), t('siReiniciar'), () => {
+      reiniciarMeta(o);
+      guardar(); vibrar(12); render();
+      toast(t('metaReiniciada', o.emoji + ' ' + o.nombre));
+    });
+  },
   'eliminar-meta': b => {
     const id = b.dataset.id;
     sheetConfirmar(t('eliminarMeta'), t('seguroEliminarMeta'), t('siEliminar'), () => {
@@ -2294,6 +2505,39 @@ document.addEventListener('change', e => {
     const f = el.files[0];
     el.value = '';
     if (f) procesarPortadaMes(f);
+  }
+  if (el.id === 'fotos-captura') {
+    const fs = [...el.files];
+    el.value = '';
+    if (fs.length) procesarCapturas(fs);
+  }
+  if (el.id === 'mes-captura') {
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(el.value)) {
+      tmp.ym = el.value;
+      tmp.ymFijo = true;
+      if ((tmp.capMovs || []).length) { preseleccionarCaptura(); pintarCapturas(); }
+    }
+  }
+  if (el.dataset && el.dataset.actionCheck === 'mov-captura') {
+    const m = (tmp.capMovs || [])[+el.dataset.idx];
+    if (m) {
+      m.sel = el.checked;
+      const fila = el.closest('.cap-fila');
+      if (fila) fila.classList.toggle('cap-off', !el.checked);
+      actualizarPieCaptura();
+    }
+  }
+  if (el.dataset && el.dataset.cap) {
+    const m = (tmp.capMovs || [])[+el.dataset.idx];
+    const gr = grupo(tmp.grupoId);
+    if (m && gr) {
+      if (el.dataset.cap === 'desc') m.desc = el.value.trim().slice(0, 60);
+      else {
+        const v = parseImporteMon(el.value, gr.moneda);
+        if (v && v > 0) m.importe = v; else el.value = aDecimalMon(m.importe, gr.moneda);
+      }
+      actualizarPieCaptura();
+    }
   }
   if (el.id === 'mon-gasto') {
     tmp.moneda = el.value;

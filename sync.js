@@ -143,14 +143,25 @@
     res.portadasMes = fusionaDiccionario('portadasMes');
     res.mesesLiquidados = fusionaDiccionario('mesesLiquidados');
 
-    // objetivos: LWW de campos + unión de aportes por id
+    // objetivos: LWW de campos + unión de aportes por id. Un "volver a cero"
+    // (reinicioEl) descarta los aportes anteriores a él, vengan del móvil que vengan.
     res.objetivos = fusionaColeccion('objetivos', (x, y) => {
       const base = y.mod > x.mod ? Object.assign({}, y) : Object.assign({}, x);
+      const reinicio = [x.reinicioEl, y.reinicioEl].filter(Boolean).sort().pop() || null;
+      base.reinicioEl = reinicio;
       const ids = new Set();
       base.aportes = [];
       for (const a2 of [...x.aportes, ...y.aportes]) {
+        if (reinicio && a2.creadoEl <= reinicio) continue;
         if (!ids.has(a2.id)) { ids.add(a2.id); base.aportes.push(a2); }
       }
+      const logroIds = new Set();
+      base.logros = [];
+      for (const l of [...(x.logros || []), ...(y.logros || [])]) {
+        if (!logroIds.has(l.id)) { logroIds.add(l.id); base.logros.push(l); }
+      }
+      base.logros = base.logros.slice(-50);
+      if (base.completadoEl && reinicio && base.completadoEl <= reinicio) base.completadoEl = null;
       if (!base.completadoEl && aportadoMeta(base) >= base.meta) base.completadoEl = ahora();
       return base;
     });
