@@ -18,11 +18,10 @@
   ];
   const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-  let cliente = null;
+  let clientes = []; // un cliente por servidor, todos a la vez
   let fsUnsub = null;
   let claveCrypto = null;
   let timerEnvio = null;
-  let brokerIdx = 0;
   let ultimoHashRecibido = null;
   const dispId = (function () {
     if (!disp.dispId) { disp.dispId = uid(); guardarDisp(); }
@@ -213,8 +212,10 @@
       if (window.__firebase) {
         const db = window.__firebase.db;
         await db.collection('salas').doc(disp.sala).set({ datos: sobre, mod: estado.mod });
-      } else if (cliente && cliente.connected) {
-        cliente.publish(topic(), sobre, { retain: true, qos: 0 });
+      } else {
+        for (const c of clientes) {
+          if (c.connected) c.publish(topic(), sobre, { retain: true, qos: 0 });
+        }
       }
     } catch (_) {}
   }
@@ -257,39 +258,53 @@
     }
 
     if (!window.mqtt) { ponerEstado('desconectado'); return; }
-    const url = BROKERS[brokerIdx % BROKERS.length];
-    cliente = window.mqtt.connect(url, {
-      clientId: 'koaplit_' + dispId + '_' + Math.random().toString(16).slice(2, 8),
-      clean: true, connectTimeout: 8000, reconnectPeriod: 4000, keepalive: 45
+    // Nos conectamos a TODOS los servidores a la vez: antes cada móvil elegía uno
+    // por su cuenta y, si uno saltaba a otro, dejaban de verse. Fusionar es
+    // idempotente, así que recibir el mismo estado por varios sitios no molesta.
+    const lista = BROKERS.map(url => {
+      const c = window.mqtt.connect(url, {
+        clientId: 'koaplit_' + dispId + '_' + Math.random().toString(16).slice(2, 8),
+        clean: true, connectTimeout: 8000, reconnectPeriod: 4000, keepalive: 45
+      });
+      c.__fallo = false;
+      c.on('connect', () => {
+        if (clientes.indexOf(c) < 0) return;
+        c.__fallo = false;
+        c.subscribe(topic(), { qos: 0 });
+        evaluarConexion();
+        programarEnvio();
+      });
+      c.on('message', async (top, mensaje) => {
+        if (clientes.indexOf(c) < 0 || top !== topic()) return;
+        try {
+          const sobre = await descifrar(mensaje.toString());
+          if (sobre.origen !== dispId) aplicarRemoto(sobre.estado);
+        } catch (_) {}
+      });
+      const caido = () => {
+        if (clientes.indexOf(c) < 0) return;
+        c.__fallo = true;
+        evaluarConexion();
+      };
+      c.on('close', caido);
+      c.on('offline', caido);
+      c.on('error', caido);
+      return c;
     });
-    let intentosBroker = 0;
-    cliente.on('connect', () => {
-      ponerEstado('conectado');
-      cliente.subscribe(topic(), { qos: 0 });
-      programarEnvio();
-    });
-    cliente.on('message', async (top, mensaje) => {
-      if (top !== topic()) return;
-      try {
-        const sobre = await descifrar(mensaje.toString());
-        if (sobre.origen !== dispId) aplicarRemoto(sobre.estado);
-      } catch (_) {}
-    });
-    cliente.on('close', () => { if (disp.sala) ponerEstado('desconectado'); });
-    cliente.on('error', () => {
-      intentosBroker++;
-      if (intentosBroker >= 2 && brokerIdx < BROKERS.length - 1) {
-        brokerIdx++;
-        const cod = disp.sala;
-        desconectar();
-        disp.sala = cod;
-        conectar(cod);
-      }
-    });
+    clientes = lista;
+  }
+
+  // verde si al menos un servidor responde; rojo solo si fallan todos
+  function evaluarConexion() {
+    if (!disp.sala) return;
+    if (clientes.some(c => c.connected)) ponerEstado('conectado');
+    else if (clientes.length && clientes.every(c => c.__fallo)) ponerEstado('desconectado');
+    else ponerEstado('conectando');
   }
 
   function desconectar() {
-    if (cliente) { try { cliente.end(true); } catch (_) {} cliente = null; }
+    const viejos = clientes; clientes = [];
+    for (const c of viejos) { try { c.end(true); } catch (_) {} }
     if (fsUnsub) { try { fsUnsub(); } catch (_) {} fsUnsub = null; }
   }
 
@@ -311,6 +326,15 @@
     guardarDisp();
     ponerEstado('sin-sala');
   }
+  // Los móviles duermen los sockets al bloquear la pantalla: al volver, o cada
+  // 30 s con la app abierta, republicamos para que el otro móvil nos vea.
+  function alVolver() { if (disp.sala) programarEnvio(); }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') alVolver();
+  });
+  window.addEventListener('online', alVolver);
+  setInterval(() => { if (document.visibilityState === 'visible') alVolver(); }, 30000);
+
   function iniciar() {
     if (disp.sala) conectar(disp.sala);
     else ponerEstado('sin-sala');
