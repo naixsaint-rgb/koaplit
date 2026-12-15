@@ -7,6 +7,7 @@
 
 (function () {
   let workerPromesa = null;
+  let progresoActual = null; // callback de la lectura en curso
 
   function cargarScript(src) {
     return new Promise((ok, ko) => {
@@ -18,7 +19,7 @@
     });
   }
 
-  async function obtenerWorker(onProgreso) {
+  async function obtenerWorker() {
     if (!workerPromesa) {
       workerPromesa = (async () => {
         if (!window.Tesseract) await cargarScript('vendor/tesseract/tesseract.min.js');
@@ -28,7 +29,7 @@
           langPath: 'vendor/tesseract/tessdata',
           gzip: true,
           logger: m => {
-            if (m.status === 'recognizing text' && onProgreso) onProgreso(Math.round(m.progress * 100));
+            if (m.status === 'recognizing text' && progresoActual) progresoActual(Math.round(m.progress * 100));
           }
         });
         return worker;
@@ -202,21 +203,24 @@
     return null;
   }
 
-  const RE_IMPORTE = /(^|[^\d.,])([-+\u2212\u2013\u2014]?)\s*((?:\d{1,3}(?:[.\s\u00a0\u202f]\d{3})+|\d+)[.,]\d{2})(?![\d])(?:\s*(?:€|eur\b|euros?\b|\$|£))?/gi;
-  const RE_NO_MOVIMIENTO = /\b(saldo|balance|disponible|l[ií]mite|total|resumen|dispuesto|pendiente de|ingresos del|gastos del|movimientos)\b/i;
+  const RE_IMPORTE = /(^|[^\d.,:])([-+\u2212\u2013\u2014]?)\s*((?:\d{1,3}(?:[.\u00a0\u202f]\d{3})+|\d+)[.,]\d{2})(?![\d])(?:\s*(?:€|eur\b|euros?\b|\$|£))?/gi;
+  const RE_NO_MOVIMIENTO = /\b(saldo|balance|disponible|l[ií]mite|total|resumen|dispuesto|gastado|este mes|pendiente de|ingresos del|gastos del|movimientos)\b/i;
   const RE_INGRESO = /\b(n[oó]mina|abono|ingreso|reembolso|devoluci[oó]n|transferencia recibida|recibido)\b/i;
 
   /* texto OCR del listado de movimientos → [{ desc, importe (céntimos), fecha|null, ingreso }]
      Las cabeceras de fecha («12 octubre», «Hoy») valen para los movimientos que siguen. */
   function analizarMovimientos(texto, moneda, hoy) {
-    hoy = hoy || new Date().toISOString().slice(0, 10);
+    if (!hoy) {
+      const d0 = new Date();
+      hoy = iso2(d0.getFullYear(), d0.getMonth() + 1, d0.getDate());
+    }
     const factor = typeof factorMoneda === 'function' ? factorMoneda(moneda) : 100;
     const movs = [];
     let fechaActual = null;
     let descPendiente = null;
 
     for (const cruda of String(texto).split(/\n/)) {
-      let linea = cruda.replace(/[|_]/g, ' ').replace(/\s+/g, ' ').trim();
+      let linea = cruda.replace(/[|_]/g, ' ').replace(/[ \t]+/g, ' ').trim();
       if (!linea) continue;
 
       const f = extraerFecha(linea, hoy);
@@ -244,11 +248,10 @@
       let desc = linea.replace(RE_IMPORTE, (todo, antes) => antes + ' ').replace(/[€$£*·:_|]+/g, ' ').replace(/^[\s\-–—+.,]+|[\s\-–—+.,]+$/g, '').replace(/\s+/g, ' ').trim();
       if (desc.length < 2 && descPendiente) desc = descPendiente;
       descPendiente = null;
-      if (fechaLinea) fechaActual = fechaLinea;
       if (desc.length < 2 || /^\d+$/.test(desc) || RE_NO_MOVIMIENTO.test(desc)) continue;
 
       const signo = im[2];
-      const ingreso = signo === '+' || RE_INGRESO.test(desc);
+      const ingreso = signo === '+' || (!signo && RE_INGRESO.test(desc));
       movs.push({ desc: desc.slice(0, 60), importe, fecha: fechaLinea || fechaActual, ingreso });
       if (movs.length >= 200) break;
     }
@@ -257,13 +260,15 @@
 
   window.OCR = {
     async leerTicket(archivo, moneda, onProgreso) {
-      const worker = await obtenerWorker(onProgreso);
+      const worker = await obtenerWorker();
+      progresoActual = onProgreso || null;
       const canvas = await prepararImagen(archivo);
       const { data } = await worker.recognize(canvas);
       return analizarTexto(data.text || '', moneda);
     },
     async leerMovimientos(archivo, moneda, onProgreso) {
-      const worker = await obtenerWorker(onProgreso);
+      const worker = await obtenerWorker();
+      progresoActual = onProgreso || null;
       const canvas = await prepararCaptura(archivo);
       const { data } = await worker.recognize(canvas);
       return { texto: data.text || '', movimientos: analizarMovimientos(data.text || '', moneda) };

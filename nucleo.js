@@ -631,7 +631,6 @@ function cuentasPorMes(gid) {
     let resta = p.importe;
     for (const ym of meses) {
       if (resta <= 0) break;
-      if (mesLiquidado(gid, ym)) continue;
       const n = cuentas[ym];
       const cant = Math.min(resta, -(n[p.de] || 0), n[p.para] || 0);
       if (cant > 0) { suma(n, p.de, cant); suma(n, p.para, -cant); resta -= cant; }

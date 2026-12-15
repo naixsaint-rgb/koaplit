@@ -155,13 +155,19 @@
         if (reinicio && a2.creadoEl <= reinicio) continue;
         if (!ids.has(a2.id)) { ids.add(a2.id); base.aportes.push(a2); }
       }
-      const logroIds = new Set();
-      base.logros = [];
-      for (const l of [...(x.logros || []), ...(y.logros || [])]) {
-        if (!logroIds.has(l.id)) { logroIds.add(l.id); base.logros.push(l); }
+      // orden canónico: los dos móviles tienen que acabar con la lista idéntica, si no se reenvían el estado sin fin
+      base.aportes.sort((p, q) => String(p.creadoEl).localeCompare(String(q.creadoEl)) || String(p.id).localeCompare(String(q.id)));
+      // dos reinicios a la vez de la misma meta lograda son UN solo logro (misma fecha e importe)
+      const vistos = new Set();
+      const logros = [];
+      for (const l of [...(x.logros || []), ...(y.logros || [])].sort((p, q) => String(p.id).localeCompare(String(q.id)))) {
+        const k = l.el + '|' + l.importe;
+        if (!vistos.has(k)) { vistos.add(k); logros.push(l); }
       }
-      base.logros = base.logros.slice(-50);
+      logros.sort((p, q) => String(p.el).localeCompare(String(q.el)) || String(p.id).localeCompare(String(q.id)));
+      base.logros = logros.slice(-50);
       if (base.completadoEl && reinicio && base.completadoEl <= reinicio) base.completadoEl = null;
+      if (base.completadoEl && aportadoMeta(base) < base.meta) base.completadoEl = null;
       if (!base.completadoEl && aportadoMeta(base) >= base.meta) base.completadoEl = ahora();
       return base;
     });

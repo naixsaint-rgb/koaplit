@@ -67,7 +67,8 @@ es: {
   reiniciarActiva: 'Se borran los aportes de esta meta y vuelve a 0. La meta sigue aquí.',
   siReiniciar: 'Sí, a cero', metaReiniciada: '{0} vuelve a estar a cero ✨',
   // cada mes es una cuenta distinta
-  esteMes: 'Este mes', mesesPendientesTitulo: 'Otros meses sin cerrar', saldarMes: '💸 Saldar este mes',
+  esteMes: 'Este mes', esteMesEnPaz: 'Este mes estáis en paz 🕊️ — abajo hay meses anteriores sin cerrar',
+  koalaMesPendiente: '{0} debe {1} de {2} 📅 ¿lo saldáis?', mesesPendientesTitulo: 'Otros meses sin cerrar', saldarMes: '💸 Saldar este mes',
   mesAnterior: 'Mes anterior', mesSiguiente: 'Mes siguiente',
   // importar movimientos desde capturas de la tarjeta
   capturasBtn: '📸 Capturas', capMesBtn: 'Importar capturas en este mes', capTitulo: '📸 Importar de capturas',
@@ -77,7 +78,7 @@ es: {
   capYaEsta: 'ya anotado', capOtroMes: 'de otro mes', capIngreso: 'ingreso', capSinFecha: 'sin fecha',
   capAnadir: 'Añadir {0} a {1} · {2}', capAnadirNada: 'Elige algún movimiento',
   capVacio: 'No encontré movimientos. Prueba con una captura más nítida que muestre el listado.',
-  capMesLiquidado: 'Ese mes está liquidado 🤝 Reábrelo para añadir gastos.', capError: 'No pude leer la captura 🙈', capAnadidos: '{0} gastos añadidos a {1} ✓',
+  capMesLiquidado: 'Ese mes está liquidado 🤝 Reábrelo para añadir gastos.', capError: 'No pude leer la captura 🙈', capParcial: 'No pude leer {0} captura(s) 🙈 El resto sí.', capAnadidos: '{0} gastos añadidos a {1} ✓',
   capNota: 'Los de otro mes se anotan el día 1 del mes elegido. Revisa nombres e importes antes de añadir; se reparten a medias.',
   confirmarLiquidar: 'Liquidar y marcar en paz', mesLiquidadoOk: '¡Mes liquidado! En paz 🕊️', mesReabierto: 'Mes reabierto ↩️',
   agendaAno: '🗓️ Agenda del año', verMes: 'Ver mes',

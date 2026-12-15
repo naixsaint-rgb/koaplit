@@ -32,6 +32,7 @@ const METODOS_PAGO = () => [['efectivo', t('efectivo')], ['bizum', t('bizum')], 
 let vistaActual = 'inicio';
 let grupoActivo = 'pareja';
 let mesBalance = null; // mes que se ve en el balance de Inicio (null = el actual)
+let mesBalanceDesde = null; // mes actual en el último pintado (para soltar la elección si cambia el mes)
 let busqueda = '';
 let tmp = {};
 let confirmCb = null;
@@ -228,6 +229,11 @@ function mensajeKoala() {
     const deudor = neto > 0 ? 'b' : 'a';
     return t('koalaDeuda', esc(nombre(deudor)), fmt(Math.abs(neto)));
   }
+  const pend = mesesPendientes('pareja');
+  if (pend.length) {
+    const tr = pend[0].transferencias[0];
+    return t('koalaMesPendiente', esc(nombre(tr.de)), fmt(tr.importe), mesBonito(pend[0].ym));
+  }
   const total = ahorradoJuntos();
   if (total > 0) return t('koalaAhorro', fmt(total));
   return t('koalaHola', esc(nombre('a')), esc(nombre('b')));
@@ -308,11 +314,14 @@ function htmlBannerNovedades() {
 
 function vInicio() {
   const ymAct = mesActualYM();
-  if (!mesBalance || mesBalance > ymAct) mesBalance = ymAct;
+  const cuentasP = cuentasPorMes('pareja');
+  if (mesBalanceDesde && mesBalanceDesde !== ymAct) mesBalance = null; // cambió el mes con la app abierta
+  if (!mesBalance || (mesBalance > ymAct && !cuentasP[mesBalance])) mesBalance = ymAct;
+  mesBalanceDesde = ymAct;
   const ymB = mesBalance;
   const neto = balanceParejaNetoA(ymB);
   const pendientes = mesesPendientes('pareja').filter(m => m.ym !== ymB);
-  const hayAnterior = Object.keys(cuentasPorMes('pareja')).some(m => m < ymB);
+  const hayAnterior = Object.keys(cuentasP).some(m => m < ymB);
   const racha = rachaDias();
   const metasActivas = estado.objetivos.filter(o => !o.completadoEl).slice(0, 2);
   const retosActivos = estado.retos.filter(r => r.estado === 'activo');
@@ -487,7 +496,7 @@ function vGastos() {
     </div>`;
   } else if (gastosDe(grupoActivo).length) {
     h += `<div class="carta" style="display:flex;align-items:center;gap:10px;padding:13px 16px">
-      <span style="font-size:22px">🕊️</span><span style="color:var(--bruma);font-size:14px">${t('sinDeudas')}</span>
+      <span style="font-size:22px">${mesesPendientes(grupoActivo).length ? '📅' : '🕊️'}</span><span style="color:var(--bruma);font-size:14px">${mesesPendientes(grupoActivo).length ? t('esteMesEnPaz') : t('sinDeudas')}</span>
     </div>`;
   }
 
@@ -1306,9 +1315,9 @@ function capturaYaAnotada(gr, m) {
   return gastosDe(gr.id).some(g => g.importe === m.importe && (m.fecha ? g.fecha === m.fecha : g.fecha.slice(0, 7) === tmp.ym));
 }
 /* se marcan solos los gastos (no ingresos) de ese mes que aún no están anotados */
-function preseleccionarCaptura() {
+function preseleccionarCaptura(lista) {
   const gr = grupo(tmp.grupoId);
-  for (const m of tmp.capMovs) {
+  for (const m of (lista || tmp.capMovs)) {
     m.dup = capturaYaAnotada(gr, m);
     m.sel = !m.ingreso && !m.dup && (!m.fecha || m.fecha.slice(0, 7) === tmp.ym);
   }
@@ -1351,32 +1360,40 @@ function actualizarPieCaptura() {
   b.textContent = sel.length ? t('capAnadir', sel.length, mesBonito(tmp.ym), fmtMon(total, gr.moneda)) : t('capAnadirNada');
 }
 
+/* ¿ya salió este movimiento en otra captura? (mismo importe y nombre; la fecha puede faltar si la captura
+   empezaba más abajo y no traía la cabecera del día) */
+function capturaRepetida(m, lista) {
+  const d = m.desc.toLowerCase();
+  return lista.some(x => x.importe === m.importe && x.desc.toLowerCase() === d && (!x.fecha || !m.fecha || x.fecha === m.fecha));
+}
+
 async function procesarCapturas(archivos) {
   const gr = grupo(tmp.grupoId);
   const btn = $('#btn-captura');
   if (!gr || !btn || !archivos.length) return;
   btn.disabled = true;
   btn.textContent = t('cargandoOCR');
-  const leidos = [];
-  const vistos = new Set();
+  const nuevos = [];
+  const previos = (tmp.capMovs || []).slice(); // lo leído antes, en esta tanda o en otra
+  let fallos = 0;
   try {
     for (let i = 0; i < archivos.length; i++) {
-      const res = await window.OCR.leerMovimientos(archivos[i], gr.moneda, p => {
-        if (btn.isConnected) btn.textContent = t('capLeyendo', i + 1, archivos.length, p);
-      });
+      let res;
+      try {
+        res = await window.OCR.leerMovimientos(archivos[i], gr.moneda, p => {
+          if (btn.isConnected) btn.textContent = t('capLeyendo', i + 1, archivos.length, p);
+        });
+      } catch (_) { fallos++; continue; } // una captura mala no tira las demás
       if (!btn.isConnected) return; // la hoja se cerró mientras tanto
       // capturas que se solapan: lo que ya salió en otra captura no se repite
-      const deEsta = new Set();
-      for (const m of res.movimientos) {
-        const clave = (m.fecha || '') + '|' + m.desc.toLowerCase() + '|' + m.importe;
-        if (vistos.has(clave)) continue;
-        deEsta.add(clave);
-        leidos.push(m);
-      }
-      deEsta.forEach(c => vistos.add(c));
+      // (dentro de una misma captura sí puede haber dos compras iguales)
+      const deEsta = res.movimientos.filter(m => !capturaRepetida(m, previos));
+      nuevos.push(...deEsta);
+      previos.push(...deEsta);
     }
     tmp.capLeido = true;
-    tmp.capMovs = (tmp.capMovs || []).concat(leidos);
+    tmp.capMovs = (tmp.capMovs || []).concat(nuevos);
+    const ymAntes = tmp.ym;
     if (!tmp.ymFijo) {
       // si no se pidió un mes concreto, se propone el que más sale en las fechas leídas
       const cuenta = {};
@@ -1388,8 +1405,9 @@ async function procesarCapturas(archivos) {
         if (inp) inp.value = tmp.ym;
       }
     }
-    preseleccionarCaptura();
+    preseleccionarCaptura(tmp.ym !== ymAntes ? null : nuevos); // al cambiar de mes se rehace todo; si no, no se pisa lo que ya marcaste
     pintarCapturas();
+    if (fallos) toast(nuevos.length || tmp.capMovs.length ? t('capParcial', fallos) : t('capError'));
   } catch (err) {
     toast(t('capError'));
   } finally {
@@ -2089,8 +2107,8 @@ const acciones = {
       const [a, m] = (mesBalance || ymAct).split('-').map(Number);
       const d = new Date(a, m - 1 + (+b.dataset.delta), 1);
       mesBalance = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      if (mesBalance > ymAct) mesBalance = ymAct;
     }
-    if (mesBalance > ymAct) mesBalance = ymAct;
     render();
   },
   'elegir-metodo': b => { tmp.metodo = b.dataset.valor; marcarActivo(b); },
@@ -2101,8 +2119,8 @@ const acciones = {
     const ym = tmp.ym;
     estado.pagos.push({ id: uid(), grupoId: gr.id, de: tr.de, para: tr.para, importe: tr.importe, metodo: tmp.metodo || 'efectivo', fecha: hoyISO(), mes: ym, mod: ahora() });
     guardar(); vibrar(12); render();
-    sheetSaldar(gr.id, ym);
-    toast(t('pagoRegistrado'));
+    if (simplificarDeudas(netoMes(gr.id, ym)).length) { sheetSaldar(gr.id, ym); toast(t('pagoRegistrado')); }
+    else { cerrarSheet(); toast(t('pazTotal')); }
   },
 
   // herramientas
@@ -2187,10 +2205,13 @@ const acciones = {
   'reiniciar-meta': b => {
     const o = estado.objetivos.find(x => x.id === b.dataset.id);
     if (!o) return;
+    const id = o.id;
     sheetConfirmar('🔄 ' + t('reiniciarTitulo'), o.completadoEl ? t('reiniciarLograda') : t('reiniciarActiva'), t('siReiniciar'), () => {
-      reiniciarMeta(o);
+      const actual = estado.objetivos.find(x => x.id === id); // por si una sincronización la cambió mientras tanto
+      if (!actual) return;
+      reiniciarMeta(actual);
       guardar(); vibrar(12); render();
-      toast(t('metaReiniciada', o.emoji + ' ' + o.nombre));
+      toast(t('metaReiniciada', actual.emoji + ' ' + actual.nombre));
     });
   },
   'eliminar-meta': b => {
