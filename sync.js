@@ -140,6 +140,7 @@
     res.pagos = fusionaColeccion('pagos');
     res.recurrentes = fusionaColeccion('recurrentes');
     res.listaCompra = fusionaColeccion('listaCompra');
+    res.precios = fusionaColeccion('precios');
     res.portadasMes = fusionaDiccionario('portadasMes');
     res.mesesLiquidados = fusionaDiccionario('mesesLiquidados');
 

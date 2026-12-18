@@ -67,6 +67,8 @@ es: {
   reiniciarActiva: 'Se borran los aportes de esta meta y vuelve a 0. La meta sigue aquí.',
   siReiniciar: 'Sí, a cero', metaReiniciada: '{0} vuelve a estar a cero ✨',
   // cada mes es una cuenta distinta
+  tienda: 'Tienda (para comparar precios)', tiendaPlaceholder: 'Mercadona, Lidl…',
+  reglaAplicada: '✨ Categoría y reparto como la última vez', reglaSugerida: '✨ Categoría sugerida',
   esteMes: 'Este mes', esteMesEnPaz: 'Este mes estáis en paz 🕊️ — abajo hay meses anteriores sin cerrar',
   koalaMesPendiente: '{0} debe {1} de {2} 📅 ¿lo saldáis?', mesesPendientesTitulo: 'Otros meses sin cerrar', saldarMes: '💸 Saldar este mes',
   mesAnterior: 'Mes anterior', mesSiguiente: 'Mes siguiente',

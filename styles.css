@@ -913,3 +913,14 @@ input[type="checkbox"] { color-scheme: dark; }
 }
 .cap-imp { width: 84px; flex: none; text-align: right; font-family: var(--fuente-num); font-weight: 600; }
 .cap-desc:focus, .cap-imp:focus { border-bottom-color: var(--menta); }
+
+
+/* ---------- v3: precios y reglas automáticas ---------- */
+.precio-pista { color: var(--menta); }
+.precio-pista b { font-family: var(--fuente-num); font-weight: 600; }
+.oferta-mejor { border-color: rgba(111, 245, 200, .45); background: linear-gradient(115deg, rgba(111, 245, 200, .10), rgba(127, 196, 255, .05)); }
+.oferta-mejor .item-importe { color: var(--menta); }
+.cap-cat {
+  flex: none; width: 56px; background: var(--carta-2); border: 1px solid var(--linea); border-radius: 10px;
+  color: var(--nieve); font-size: 18px; padding: 4px 2px; color-scheme: dark;
+}

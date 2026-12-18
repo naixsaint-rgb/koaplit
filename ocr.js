@@ -264,7 +264,12 @@
       progresoActual = onProgreso || null;
       const canvas = await prepararImagen(archivo);
       const { data } = await worker.recognize(canvas);
-      return analizarTexto(data.text || '', moneda);
+      const res = analizarTexto(data.text || '', moneda);
+      // la cadena suele salir en la cabecera; si no, en cualquier parte del ticket
+      const txt = data.text || '';
+      res.tienda = typeof detectarCadena === 'function'
+        ? (detectarCadena(txt.split('\n').slice(0, 12).join('\n')) || detectarCadena(txt)) : '';
+      return res;
     },
     async leerMovimientos(archivo, moneda, onProgreso) {
       const worker = await obtenerWorker();

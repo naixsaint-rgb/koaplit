@@ -752,6 +752,11 @@ function sheetGasto(g, grupoId) {
       <label for="desc-gasto">${t('enQue')}</label>
       <input id="desc-gasto" type="text" maxlength="60" placeholder="${t('descPlaceholder')}" autocomplete="off" value="${g ? esc(g.desc) : ''}">
     </div>
+    <div class="campo">
+      <label for="tienda-gasto">${t('tienda')}</label>
+      <input id="tienda-gasto" type="text" maxlength="30" list="lista-tiendas" placeholder="${t('tiendaPlaceholder')}" autocomplete="off" value="${g ? esc(g.tienda || '') : ''}">
+      <datalist id="lista-tiendas">${opcionesTiendas()}</datalist>
+    </div>
     <div class="campo"><label>${t('categoria')}</label>
       <div class="chips" id="chips-cat">
         ${CATEGORIAS.map(c => `<button type="button" data-action="elegir-cat" data-valor="${c[0]}" class="${c[0] === tmp.categoria ? 'activo' : ''}">${c[0]} ${t(c[1])}</button>`).join('')}
@@ -786,6 +791,45 @@ function sheetGasto(g, grupoId) {
     <input type="file" id="foto-ticket" accept="image/*" capture="environment" hidden>
   `);
   if (!g) setTimeout(() => { const el = $('#imp-gasto'); if (el) el.focus(); }, 350);
+}
+
+/* tiendas conocidas (cadenas, las de tus tickets y las de tus precios) para sugerir al escribir */
+function opcionesTiendas() {
+  const nombres = new Set(CADENAS.map(c => c[0]));
+  estado.gastos.forEach(g => { if (g.tienda) nombres.add(g.tienda); });
+  estado.precios.forEach(p => nombres.add(p.tienda));
+  return [...nombres].sort((a, b) => a.localeCompare(b)).map(n => `<option value="${esc(n)}"></option>`).join('');
+}
+
+/* gasto nuevo de un comercio ya conocido: categoría y reparto como la última vez (si no lo has tocado tú) */
+function aplicarReglaForm() {
+  if (!tmp || tmp.editando || !tmp.grupoId || !$('#desc-gasto')) return;
+  const de = $('#desc-gasto'), ti = $('#tienda-gasto');
+  const texto = de.value.trim() || (ti && ti.value.trim()) || '';
+  if (!texto) return;
+  const r = reglaComercio(tmp.grupoId, texto);
+  if (!r) return;
+  let cambio = false;
+  if (r.categoria && !tmp.catManual && r.categoria !== tmp.categoria) {
+    tmp.categoria = r.categoria;
+    document.querySelectorAll('#chips-cat button').forEach(b => b.classList.toggle('activo', b.dataset.valor === tmp.categoria));
+    cambio = true;
+  }
+  if (r.reparto && !tmp.repartoManual) {
+    const mismo = r.reparto.tipo === tmp.tipo && JSON.stringify([...tmp.participantes].sort()) === JSON.stringify(r.reparto.participantes.slice().sort())
+      && JSON.stringify(r.reparto.datos) === JSON.stringify(tmp.datos);
+    if (!mismo) {
+      tmp.tipo = r.reparto.tipo;
+      tmp.participantes = new Set(r.reparto.participantes);
+      tmp.datos = Object.assign({}, r.reparto.datos);
+      document.querySelectorAll('#seg-tipo button').forEach(b => b.classList.toggle('activo', b.dataset.valor === tmp.tipo));
+      document.querySelectorAll('#chips-participantes button').forEach(b => b.classList.toggle('activo', tmp.participantes.has(b.dataset.valor)));
+      const z = $('#zona-reparto');
+      if (z) z.innerHTML = htmlZonaReparto();
+      cambio = true;
+    }
+  }
+  if (cambio) toast(t(r.historial ? 'reglaAplicada' : 'reglaSugerida'));
 }
 
 function htmlZonaTasa(gr) {
@@ -898,7 +942,7 @@ function guardarGasto() {
   const fecha = /^\d{4}-\d{2}-\d{2}$/.test($('#fecha-gasto').value) ? $('#fecha-gasto').value : hoyISO();
   const reparto = { tipo: tmp.tipo, participantes: parts, datos };
   const base = {
-    grupoId: gr.id, desc, importe, moneda: tmp.moneda, importeOriginal, tasa,
+    grupoId: gr.id, desc, tienda: ($('#tienda-gasto') ? $('#tienda-gasto').value.trim().slice(0, 30) : ''), importe, moneda: tmp.moneda, importeOriginal, tasa,
     pagadoPor: tmp.pagadoPor, partes, reparto, categoria: tmp.categoria, fecha,
     items: (tmp.items || []).slice(0, 60), mod: ahora()
   };
@@ -1136,8 +1180,9 @@ function sheetListaCompra(grupoId) {
         <span class="item-icono">${it.categoria}</span>
         <span class="item-cuerpo">
           <span class="item-titulo">${esc(it.texto)}</span>
-          <span class="item-sub">Añadió ${esc(nombre(it.creadoPor))}</span>
+          ${htmlPistaPrecio(it)}
         </span>
+        <button class="btn-icono" data-action="precios-item" data-id="${it.id}" aria-label="Precios">💶</button>
         <button class="btn-icono" data-action="eliminar-item-compra" data-id="${it.id}" aria-label="Eliminar">✕</button>
       </div>`).join('') : ''}
     ${comprados.length ? `<div class="subtitulo">Comprado ✓</div>` + comprados.map(it => `
@@ -1153,6 +1198,74 @@ function sheetListaCompra(grupoId) {
     ${comprados.length ? `<button class="btn-suave btn-bloque" style="margin-top:14px" data-action="limpiar-comprados">🗑️ Vaciar comprados</button>` : ''}
   `);
   setTimeout(() => { const el = $('#texto-item-compra'); if (el) el.focus(); }, 350);
+}
+
+/* debajo de cada artículo: dónde os ha salido más barato (de vuestros tickets y precios anotados) */
+function htmlPistaPrecio(it) {
+  const mp = mejoresPrecios(it.texto);
+  if (!mp.length) return `<span class="item-sub">Añadió ${esc(nombre(it.creadoPor))}</span>`;
+  const otros = mp.slice(1, 3).map(o => `${esc(o.tienda)} ${fmt(o.importe)}`).join(' · ');
+  return `<span class="item-sub precio-pista">💡 <b>${esc(mp[0].tienda)} ${fmt(mp[0].importe)}</b>${otros ? ' · ' + otros : ''}</span>`;
+}
+
+/* ---------- hoja: precios de un artículo de la lista ---------- */
+function sheetPreciosItem(id) {
+  const it = estado.listaCompra.find(x => x.id === id);
+  if (!it) return;
+  tmp.preciosItemId = id;
+  const mejores = mejoresPrecios(it.texto);
+  const manuales = estado.precios.filter(p => coincideProducto(it.texto, p.nombre)).sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 6);
+  const q = encodeURIComponent(it.texto);
+  abrirSheet(`
+    <h3 class="sheet-titulo">💶 ${esc(it.texto)}
+      <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
+    </h3>
+    ${mejores.length ? `<div class="subtitulo" style="margin-top:0">Lo último que habéis visto en cada tienda</div>
+      ${mejores.map((o, i) => `<div class="item-linea oferta${i === 0 ? ' oferta-mejor' : ''}">
+        <span class="item-icono">${i === 0 ? '🏆' : '🏪'}</span>
+        <span class="item-cuerpo"><span class="item-titulo">${esc(o.tienda)}</span>
+          <span class="item-sub">${esc(o.nombre)} · ${fechaBonita(o.fecha)}${o.origen === 'ticket' ? ' · ticket' : ''}</span></span>
+        <span class="item-importe">${fmt(o.importe)}</span>
+      </div>`).join('')}
+      <p class="nota-form" style="margin-top:10px">Mira el tamaño del envase: 1 L y 6 L no se comparan igual. Sale de vuestros tickets y de lo que anotéis aquí.</p>`
+      : `<p class="nota-form" style="margin:0 0 14px">Aún no sé dónde es más barato. Anota un precio aquí abajo, o escanea un ticket al añadir un gasto: la tienda se pone sola y yo me quedo con los precios.</p>`}
+    <div class="subtitulo">Anotar un precio</div>
+    <div class="fila-2">
+      <div class="campo"><label for="precio-tienda">Tienda</label>
+        <input id="precio-tienda" type="text" maxlength="30" list="lista-tiendas" placeholder="Lidl" autocomplete="off">
+        <datalist id="lista-tiendas">${opcionesTiendas()}</datalist></div>
+      <div class="campo"><label for="precio-importe">Precio</label>
+        <input id="precio-importe" type="text" inputmode="decimal" placeholder="0,89" autocomplete="off"></div>
+    </div>
+    <p class="error-form" id="error-form" hidden></p>
+    <button class="btn-principal btn-bloque" data-action="guardar-precio">Guardar precio</button>
+    ${manuales.length ? `<div class="subtitulo">Anotados a mano</div>` + manuales.map(p => `
+      <div class="item-linea">
+        <span class="item-icono">✍️</span>
+        <span class="item-cuerpo"><span class="item-titulo">${esc(p.tienda)} · ${fmt(p.importe)}</span><span class="item-sub">${fechaBonita(p.fecha)}</span></span>
+        <button class="btn-icono" data-action="eliminar-precio" data-id="${p.id}" aria-label="Eliminar">✕</button>
+      </div>`).join('') : ''}
+    <div class="subtitulo">Buscar en internet</div>
+    <a class="btn-suave btn-bloque" style="text-decoration:none;margin-bottom:8px" target="_blank" rel="noopener noreferrer"
+       href="https://www.google.com/search?q=${encodeURIComponent('precio ' + it.texto + ' supermercado')}">🔎 Precio de «${esc(it.texto)}» en Google</a>
+    <a class="btn-suave btn-bloque" style="text-decoration:none" target="_blank" rel="noopener noreferrer"
+       href="https://www.google.com/search?tbm=shop&q=${q}">🛍️ Ver en Google Shopping</a>
+    <button class="btn-suave btn-bloque" style="margin-top:14px" data-action="abrir-lista-compra">‹ Volver a la lista</button>
+  `);
+}
+
+function guardarPrecio() {
+  const it = estado.listaCompra.find(x => x.id === tmp.preciosItemId);
+  if (!it) return;
+  const tienda = $('#precio-tienda').value.trim().slice(0, 30);
+  const imp = parseImporteMon($('#precio-importe').value, monedaPareja());
+  if (!tienda) return errorForm('Pon la tienda');
+  if (!imp || imp <= 0) return errorForm(t('importeInvalido'));
+  estado.precios.push({ id: uid(), nombre: it.texto.slice(0, 60), tienda, importe: imp, fecha: hoyISO(), creadoPor: disp.yo, mod: ahora() });
+  if (estado.precios.length > 500) estado.precios.sort((a, b) => b.fecha.localeCompare(a.fecha)).length = 500;
+  guardar(); vibrar(10);
+  sheetPreciosItem(it.id);
+  toast(`💶 ${tienda}: ${fmt(imp)}`);
 }
 
 function anadirItemCompra() {
@@ -1322,16 +1435,29 @@ function preseleccionarCaptura(lista) {
     m.sel = !m.ingreso && !m.dup && (!m.fecha || m.fecha.slice(0, 7) === tmp.ym);
   }
 }
+/* categoría y reparto que se aplicarán a un movimiento: lo de la última vez con ese comercio, o la categoría por palabras */
+function enriquecerCaptura(m, gr) {
+  const r = reglaComercio(gr.id, m.desc);
+  m.cat = (r && r.categoria) || '📦';
+  m.reparto = r && r.reparto ? r.reparto : null;
+}
+function etiquetaRepartoCaptura(m) {
+  const r = m.reparto;
+  if (!r || r.tipo === 'mitad') return '';
+  if (r.tipo === 'uno') return t('todoPara', nombre(Object.keys(r.datos)[0] || r.participantes[0]));
+  return r.tipo === 'porcentaje' ? t('porcentaje') : t('cuotas');
+}
 function htmlFilaCaptura(m, i, gr) {
   const otroMes = m.fecha && m.fecha.slice(0, 7) !== tmp.ym;
   const etiquetas = [m.fecha ? fechaBonita(m.fecha) : t('capSinFecha'), m.ingreso ? t('capIngreso') : '',
-    m.dup ? t('capYaEsta') : '', otroMes ? t('capOtroMes') : ''].filter(Boolean).join(' · ');
+    m.dup ? t('capYaEsta') : '', otroMes ? t('capOtroMes') : '', etiquetaRepartoCaptura(m)].filter(Boolean).join(' · ');
   return `<div class="cap-fila${m.sel ? '' : ' cap-off'}">
     <input type="checkbox" class="cap-check" data-action-check="mov-captura" data-idx="${i}" ${m.sel ? 'checked' : ''} aria-label="${esc(m.desc)}">
     <span class="cap-cuerpo">
       <input type="text" class="cap-desc" data-cap="desc" data-idx="${i}" maxlength="60" value="${esc(m.desc)}" autocomplete="off">
       <small>${esc(etiquetas)}</small>
     </span>
+    <select class="cap-cat" data-cap="cat" data-idx="${i}" aria-label="${esc(t('categoria'))}">${CATEGORIAS.map(c => `<option value="${c[0]}"${c[0] === m.cat ? ' selected' : ''}>${c[0]}</option>`).join('')}</select>
     <input type="text" class="cap-imp" data-cap="imp" data-idx="${i}" inputmode="decimal" value="${aDecimalMon(m.importe, gr.moneda)}" autocomplete="off">
   </div>`;
 }
@@ -1388,6 +1514,7 @@ async function procesarCapturas(archivos) {
       // capturas que se solapan: lo que ya salió en otra captura no se repite
       // (dentro de una misma captura sí puede haber dos compras iguales)
       const deEsta = res.movimientos.filter(m => !capturaRepetida(m, previos));
+      deEsta.forEach(m => enriquecerCaptura(m, gr));
       nuevos.push(...deEsta);
       previos.push(...deEsta);
     }
@@ -1424,6 +1551,7 @@ function anadirCapturas() {
     const m = tmp.capMovs[+fila.querySelector('.cap-check').dataset.idx];
     if (!m) return;
     m.desc = fila.querySelector('.cap-desc').value.trim().slice(0, 60);
+    m.cat = fila.querySelector('.cap-cat').value;
     const v = parseImporteMon(fila.querySelector('.cap-imp').value, gr.moneda);
     if (v && v > 0) m.importe = v;
   });
@@ -1431,12 +1559,17 @@ function anadirCapturas() {
   if (!elegidos.length) return;
   for (const m of elegidos) {
     const fecha = m.fecha && m.fecha.slice(0, 7) === tmp.ym ? m.fecha : tmp.ym + '-01';
+    // el reparto de la última vez con ese comercio; si no hay (o no cuadra), a medias
+    let reparto = m.reparto && m.reparto.participantes.every(p => gr.miembros.includes(p)) ? m.reparto : null;
+    let partes = reparto ? calcularPartes(reparto.tipo, reparto.participantes, reparto.datos, m.importe, tmp.pagadoPor) : null;
+    if (!partes) {
+      reparto = { tipo: 'mitad', participantes: gr.miembros.slice(), datos: {} };
+      partes = calcularPartes('mitad', gr.miembros, {}, m.importe, tmp.pagadoPor);
+    }
     estado.gastos.push({
-      id: uid(), grupoId: gr.id, desc: m.desc || nombreCategoria('📦'), importe: m.importe, moneda: gr.moneda,
-      importeOriginal: m.importe, tasa: 1, pagadoPor: tmp.pagadoPor,
-      partes: calcularPartes('mitad', gr.miembros, {}, m.importe, tmp.pagadoPor),
-      reparto: { tipo: 'mitad', participantes: gr.miembros.slice(), datos: {} },
-      categoria: '📦', fecha, items: [], mod: ahora()
+      id: uid(), grupoId: gr.id, desc: m.desc || nombreCategoria('📦'), tienda: detectarCadena(m.desc), importe: m.importe, moneda: gr.moneda,
+      importeOriginal: m.importe, tasa: 1, pagadoPor: tmp.pagadoPor, partes, reparto,
+      categoria: m.cat || '📦', fecha, items: [], mod: ahora()
     });
   }
   const ym = tmp.ym;
@@ -1947,6 +2080,12 @@ async function procesarTicket(archivo) {
       toast(t('ticketSinTotal'));
     }
     if (res.fecha) { const f = $('#fecha-gasto'); if (f) f.value = res.fecha; }
+    if (res.tienda) {
+      const ti = $('#tienda-gasto'), de = $('#desc-gasto');
+      if (ti && !ti.value) ti.value = res.tienda;
+      if (de && !de.value) de.value = res.tienda;
+      aplicarReglaForm();
+    }
     tmp.items = res.lineas.slice(0, 60);
     const zona = $('#zona-items');
     if (zona) zona.innerHTML = htmlZonaItems();
@@ -2001,16 +2140,17 @@ const acciones = {
       guardar(); render(); toast(t('gastoEliminado'));
     });
   },
-  'elegir-cat': b => { tmp.categoria = b.dataset.valor; marcarActivo(b); },
+  'elegir-cat': b => { tmp.categoria = b.dataset.valor; tmp.catManual = true; marcarActivo(b); },
   'elegir-pagador': b => { tmp.pagadoPor = b.dataset.valor; marcarActivo(b); },
-  'elegir-deudor': b => { tmp.datos = { [b.dataset.valor]: 1 }; marcarActivo(b); },
+  'elegir-deudor': b => { tmp.datos = { [b.dataset.valor]: 1 }; tmp.repartoManual = true; marcarActivo(b); },
   'elegir-tipo': b => {
-    tmp.tipo = b.dataset.valor; marcarActivo(b);
+    tmp.tipo = b.dataset.valor; tmp.repartoManual = true; marcarActivo(b);
     const z = $('#zona-reparto');
     if (z) z.innerHTML = htmlZonaReparto();
   },
   'alternar-participante': b => {
     const pid = b.dataset.valor;
+    tmp.repartoManual = true;
     if (tmp.participantes.has(pid)) { if (tmp.participantes.size > 1) tmp.participantes.delete(pid); }
     else tmp.participantes.add(pid);
     b.classList.toggle('activo', tmp.participantes.has(pid));
@@ -2150,6 +2290,15 @@ const acciones = {
   // lista de la compra
   'abrir-lista-compra': () => sheetListaCompra('pareja'),
   'anadir-item-compra': () => anadirItemCompra(),
+  'precios-item': b => sheetPreciosItem(b.dataset.id),
+  'guardar-precio': () => guardarPrecio(),
+  'eliminar-precio': b => {
+    const id = b.dataset.id;
+    estado.precios = estado.precios.filter(x => x.id !== id);
+    marcarBorrado(id);
+    guardar();
+    sheetPreciosItem(tmp.preciosItemId);
+  },
   'elegir-cat-compra': b => { tmp.compraCategoria = b.dataset.valor; marcarActivo(b); },
   'marcar-item-compra': b => {
     const it = estado.listaCompra.find(x => x.id === b.dataset.id);
@@ -2532,6 +2681,7 @@ document.addEventListener('change', e => {
     el.value = '';
     if (fs.length) procesarCapturas(fs);
   }
+  if (el.id === 'desc-gasto' || el.id === 'tienda-gasto') aplicarReglaForm();
   if (el.id === 'mes-captura') {
     if (/^\d{4}-(0[1-9]|1[0-2])$/.test(el.value)) {
       tmp.ym = el.value;
@@ -2553,6 +2703,7 @@ document.addEventListener('change', e => {
     const gr = grupo(tmp.grupoId);
     if (m && gr) {
       if (el.dataset.cap === 'desc') m.desc = el.value.trim().slice(0, 60);
+      else if (el.dataset.cap === 'cat') m.cat = el.value;
       else {
         const v = parseImporteMon(el.value, gr.moneda);
         if (v && v > 0) m.importe = v; else el.value = aDecimalMon(m.importe, gr.moneda);

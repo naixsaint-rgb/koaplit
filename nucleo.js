@@ -153,7 +153,7 @@ function estadoInicial() {
     ajustes: { moneda: 'EUR', idioma: null, paypal: '', mod: ahora() },
     personas: [],   // {id, nombre, emoji, mod}
     grupos: [],     // {id, nombre, emoji, miembros[], moneda, repartoDef, mod}
-    gastos: [],     // {id, grupoId, desc, importe, moneda, importeOriginal, tasa, pagadoPor, partes{pid:minor}, reparto{tipo,participantes,datos}, categoria, fecha, items[], mod}
+    gastos: [],     // {id, grupoId, desc, tienda, importe, moneda, importeOriginal, tasa, pagadoPor, partes{pid:minor}, reparto{tipo,participantes,datos}, categoria, fecha, items[], mod}
     pagos: [],      // {id, grupoId, de, para, importe, metodo, fecha, mes, mod} — mes (YYYY-MM): a qué mes paga; null = pago antiguo
     recurrentes: [],// {id, grupoId, plantilla{desc,importe,categoria,pagadoPor,partes,reparto}, frecuencia, proxima, activo, mod}
     objetivos: [],  // {id, nombre, emoji, meta, fechaLimite, aportes[], completadoEl, reinicioEl, logros[{id,el,importe}], mod}
@@ -161,6 +161,7 @@ function estadoInicial() {
     portadasMes: {},// {"grupoId·YYYY-MM": {dataUrl, subidoPor, mod}} — foto de cabecera de cada mes
     mesesLiquidados: {},// {"liq·grupoId·YYYY-MM": {por, fecha, mod}} — meses saldados; NO borran gastos, solo marcan "en paz"
     listaCompra: [],// {id, grupoId, texto, categoria, hecho, creadoPor, hechoPor, mod}
+    precios: [],    // {id, nombre, tienda, importe, fecha, creadoPor, mod} — precios anotados a mano para comparar tiendas
     borrados: {}    // {id: iso} — lápidas para sincronización
   };
 }
@@ -269,7 +270,7 @@ function sanearEstado(bruto) {
     if (!Object.keys(partes).length || suma <= 0) continue;
     const pagadoPor = vId(g.pagadoPor) && hayPersona(g.pagadoPor) ? g.pagadoPor : Object.keys(partes)[0];
     e.gastos.push({
-      id: g.id, grupoId: grupo.id, desc: sTx(g.desc, 60) || '·', importe: suma,
+      id: g.id, grupoId: grupo.id, desc: sTx(g.desc, 60) || '·', tienda: sTx(g.tienda, 30), importe: suma,
       moneda: sMoneda(g.moneda || grupo.moneda), importeOriginal: sInt(g.importeOriginal) || suma,
       tasa: Number.isFinite(Number(g.tasa)) && Number(g.tasa) > 0 ? Number(g.tasa) : 1,
       pagadoPor, partes, reparto: sanearReparto(g.reparto, Object.keys(partes)),
@@ -418,6 +419,18 @@ function sanearEstado(bruto) {
       mod: vISO(it.mod) ? it.mod : ahora()
     });
     if (e.listaCompra.length >= 500) break;
+  }
+
+  // precios anotados a mano
+  for (const p of Array.isArray(b.precios) ? b.precios : []) {
+    if (!p || !vId(p.id)) continue;
+    const nombre = sTx(p.nombre, 60), tienda = sTx(p.tienda, 30), imp = sInt(p.importe);
+    if (!nombre || !tienda || imp <= 0) continue;
+    e.precios.push({
+      id: p.id, nombre, tienda, importe: imp, fecha: vFecha(p.fecha) ? p.fecha : hoyISO(),
+      creadoPor: hayPersona(p.creadoPor) ? p.creadoPor : 'a', mod: vISO(p.mod) ? p.mod : ahora()
+    });
+    if (e.precios.length >= 500) break;
   }
 
   // lápidas
@@ -576,6 +589,117 @@ function calcularPartes(tipo, participantes, datos, importe, pagadoPor) {
   let i = 0;
   while (resto > 0) { partes[orden[i % orden.length]]++; resto--; i++; }
   return partes;
+}
+
+/* ---------- comparar precios y aprender de los gastos anteriores ---------- */
+const sinTildesN = x => String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const palabrasDe = x => sinTildesN(x).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+/* singular a lo bruto: leches → leche, huevos → huevo (solo palabras largas) */
+const singularDe = w => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w);
+
+/* ¿«busca» (lo de la lista, p. ej. «leche») es lo que dice una línea de ticket («LECHE ENTERA 1L»)?
+   Cada palabra de lo buscado tiene que salir en la línea; las palabras cortas, enteras (pan ≠ panceta). */
+function coincideProducto(busca, linea) {
+  const b = palabrasDe(busca).map(singularDe).filter(w => w.length > 1);
+  if (!b.length) return false;
+  const l = palabrasDe(linea).map(singularDe);
+  return b.every(w => l.some(x => x === w || (w.length >= 5 && x.startsWith(w))));
+}
+
+const CADENAS = [
+  ['Mercadona', /\bmercadona\b/], ['Lidl', /\blidl\b/], ['Carrefour', /\bcarrefour\b/],
+  ['Dia', /\bsupermercados\s+dia\b|\bdia\s*%|distribuidora internacional de alimentacion/],
+  ['Alcampo', /\balcampo\b/], ['Eroski', /\beroski\b/], ['Consum', /\bconsum\b/], ['Aldi', /\baldi\b/],
+  ['Ahorramas', /\bahorramas\b/], ['Caprabo', /\bcaprabo\b/], ['Condis', /\bcondis\b/],
+  ['Bonpreu', /\bbon\s*preu\b/], ['Gadis', /\bgadis\b/], ['Froiz', /\bfroiz\b/],
+  ['El Corte Inglés', /\bcorte\s+ingles\b|\bhipercor\b/], ['Supeco', /\bsupeco\b/], ['Family Cash', /\bfamily\s+cash\b/]
+];
+/* nombre de la cadena si el texto (cabecera de un ticket, descripción…) menciona alguna conocida */
+function detectarCadena(texto) {
+  const x = sinTildesN(texto).toLowerCase();
+  for (const [nombre, re] of CADENAS) if (re.test(x)) return nombre;
+  return '';
+}
+const tiendaDeGasto = g => g.tienda || detectarCadena(g.desc);
+
+/* todas las veces que se ha visto un producto con precio: en líneas de tickets escaneados y en precios a mano.
+   Solo en la moneda de la pareja, para que se puedan comparar. */
+function ofertasPrecio(texto) {
+  const moneda = monedaPareja();
+  const out = [];
+  for (const g of estado.gastos) {
+    const tienda = tiendaDeGasto(g);
+    if (!tienda || g.moneda !== moneda) continue;
+    for (const it of g.items || []) {
+      if (it.importe > 0 && coincideProducto(texto, it.desc)) out.push({ tienda, importe: it.importe, fecha: g.fecha, nombre: it.desc, origen: 'ticket' });
+    }
+  }
+  for (const p of estado.precios) {
+    if (coincideProducto(texto, p.nombre)) out.push({ tienda: p.tienda, importe: p.importe, fecha: p.fecha, nombre: p.nombre, origen: 'manual', id: p.id });
+  }
+  return out;
+}
+/* lo último que se vio en cada tienda, de más barato a más caro */
+function mejoresPrecios(texto) {
+  const porTienda = new Map();
+  for (const o of ofertasPrecio(texto)) {
+    const k = palabrasDe(o.tienda).join(' ');
+    const previa = porTienda.get(k);
+    if (!previa || o.fecha > previa.fecha || (o.fecha === previa.fecha && o.importe < previa.importe)) porTienda.set(k, o);
+  }
+  return [...porTienda.values()].sort((a, b) => a.importe - b.importe || b.fecha.localeCompare(a.fecha));
+}
+
+/* ---- categoría y reparto automáticos ---- */
+const PALABRAS_SUELTAS = new Set(['de', 'la', 'el', 'los', 'las', 'del', 'en', 'pago', 'compra', 'tarjeta', 'movil', 'bizum', 'recibo', 'com', 'www', 'sl', 'sa']);
+/* el comercio de una descripción: su primera palabra con significado («MERCADONA VALENCIA» → mercadona) */
+function claveComercio(desc) {
+  for (const w of palabrasDe(desc)) {
+    if (w.length >= 3 && !/^\d+$/.test(w) && !PALABRAS_SUELTAS.has(w)) return singularDe(w);
+  }
+  return '';
+}
+const CATEGORIA_PALABRAS = [
+  ['🛒', ['mercadona', 'lidl', 'carrefour', 'dia', 'alcampo', 'eroski', 'consum', 'aldi', 'ahorramas', 'caprabo', 'condis', 'bonpreu', 'gadis', 'froiz', 'supeco', 'supermercado', 'hipermercado', 'fruteria', 'carniceria', 'panaderia', 'pescaderia']],
+  ['🍽️', ['uber eats', 'restaurante', 'bar', 'cafeteria', 'cafe', 'cerveceria', 'pizzeria', 'hamburgueseria', 'burger', 'mcdonald', 'kebab', 'tapas', 'glovo', 'justeat', 'telepizza', 'starbucks', 'taberna', 'heladeria', 'bocadillo']],
+  ['🏠', ['ikea', 'leroy', 'bricomart', 'brico', 'iberdrola', 'endesa', 'naturgy', 'alquiler', 'comunidad', 'movistar', 'vodafone', 'orange', 'digi', 'masmovil', 'yoigo', 'luz', 'agua', 'gas', 'internet', 'ferreteria']],
+  ['🚗', ['repsol', 'cepsa', 'galp', 'shell', 'gasolinera', 'parking', 'taxi', 'uber', 'cabify', 'renfe', 'metro', 'autobus', 'peaje', 'blablacar', 'itv', 'taller', 'bp', 'bolt']],
+  ['🎬', ['netflix', 'spotify', 'hbo', 'disney', 'prime video', 'cine', 'teatro', 'concierto', 'steam', 'playstation', 'nintendo', 'youtube', 'entrada', 'museo']],
+  ['✈️', ['ryanair', 'vueling', 'iberia', 'booking', 'airbnb', 'hotel', 'hostal', 'easyjet', 'aeropuerto', 'vuelo']],
+  ['💊', ['farmacia', 'parafarmacia', 'clinica', 'dentista', 'medico', 'optica', 'hospital', 'fisio', 'fisioterapeuta']],
+  ['🎁', ['regalo', 'floristeria', 'flores', 'juguete', 'juguetes']]
+];
+function categoriaPorPalabras(desc) {
+  const ws = palabrasDe(desc).map(singularDe);
+  const txt = ws.join(' ');
+  for (const [cat, claves] of CATEGORIA_PALABRAS) {
+    for (const k of claves) {
+      if (k.includes(' ') ? txt.includes(k) : ws.some(w => w === k || (k.length >= 5 && w.startsWith(k)))) return cat;
+    }
+  }
+  return null;
+}
+/* qué hacer con un gasto nuevo de este comercio: lo mismo que la última vez (categoría y reparto) o,
+   si no hay historial, la categoría que sugieren las palabras («Repsol» → 🚗). Sin tablas nuevas que
+   sincronizar: se aprende leyendo los gastos que ya están anotados en los dos móviles. */
+function reglaComercio(gid, desc) {
+  const gr = grupo(gid);
+  const k = claveComercio(desc);
+  if (!gr || !k) return null;
+  const previos = gastosDe(gid).filter(g => claveComercio(g.desc) === k)
+    .sort((a, b) => String(b.mod).localeCompare(String(a.mod)));
+  let reparto = null, categoria = null;
+  if (previos.length) {
+    const r = previos[0].reparto;
+    // un reparto «exacto» no sirve para otro importe; el resto sí
+    if (r && ['mitad', 'uno', 'porcentaje', 'cuotas'].includes(r.tipo) && r.participantes.every(p => gr.miembros.includes(p))) {
+      reparto = { tipo: r.tipo, participantes: r.participantes.slice(), datos: Object.assign({}, r.datos) };
+    }
+    const conCat = previos.find(g => g.categoria && g.categoria !== '📦'); // «otros» es el valor por defecto, no una decisión
+    if (conCat) categoria = conCat.categoria;
+  }
+  if (!categoria) categoria = categoriaPorPalabras(desc);
+  return categoria || reparto ? { categoria, reparto, historial: previos.length > 0 } : null;
 }
 
 function etiquetaReparto(g) {
