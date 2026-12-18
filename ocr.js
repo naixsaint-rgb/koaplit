@@ -71,7 +71,9 @@
     let total = null, fecha = null;
     const reImporte = /(\d{1,5}[.,]\d{2})(?!\d)/g;
     const reTotal = /(total|importe|a\s*pagar|suma|amount|totale|gesamt)/i;
-    const reDescartar = /(cambio|entregado|efectivo|iva|tarjeta|cash|change|devoluci)/i;
+    const reDescartar = /\b(cambio|entregado|efectivo|iva|tarjeta|cash|change)\b|devoluci/i; // «iva» solo como palabra: OLIVA no
+    // descuentos y promociones: restan, no son un precio de producto
+    const reDescuento = /\b(dto|dcto|descuento|promo|promocion|ahorro|cupon|bonificacion|rebaja)\b|(^|\s)[-\u2212]\d{1,5}[.,]\d{2}|\d[.,]\d{2}-(\s|$)/i;
 
     for (const cruda of texto.split(/\n/)) {
       const linea = cruda.trim();
@@ -91,6 +93,7 @@
       const bruto = importes[importes.length - 1];
       const minor = parseImporteMon(bruto, moneda);
       if (minor == null || minor <= 0 || minor > 100000000) continue;
+      if (reDescuento.test(linea.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) continue;
 
       if (reTotal.test(linea) && !reDescartar.test(linea)) {
         if (total == null || minor > total) total = minor;
@@ -99,7 +102,16 @@
       if (reDescartar.test(linea)) continue;
       const desc = linea.replace(reImporte, '').replace(/[€$*·:_|-]+/g, ' ').replace(/\s+/g, ' ').trim();
       if (desc.length >= 2 && !/^\d+$/.test(desc)) {
-        lineas.push({ desc: desc.slice(0, 40), importe: minor });
+        const item = { desc: desc.slice(0, 40), importe: minor };
+        // «2 LECHE 0,89 1,78»: el último importe es el total de la línea; el anterior, el precio por unidad (o por kilo)
+        if (importes.length >= 2) {
+          const u = parseImporteMon(importes[importes.length - 2], moneda);
+          if (u > 0 && u <= minor) {
+            item.unit = u;
+            if (/\bkg\b|\/\s*kg|\bkilo/i.test(linea)) item.peso = true;
+          }
+        }
+        lineas.push(item);
       }
     }
     // sin "TOTAL" explícito: el importe más alto suele ser el total
@@ -278,6 +290,7 @@
       const { data } = await worker.recognize(canvas);
       return { texto: data.text || '', movimientos: analizarMovimientos(data.text || '', moneda) };
     },
-    analizarMovimientos
+    analizarMovimientos,
+    analizarTicket: analizarTexto
   };
 })();

@@ -802,17 +802,39 @@ function opcionesTiendas() {
 }
 
 /* gasto nuevo de un comercio ya conocido: categoría y reparto como la última vez (si no lo has tocado tú) */
+function pintarCategoriaForm() {
+  document.querySelectorAll('#chips-cat button').forEach(b => b.classList.toggle('activo', b.dataset.valor === tmp.categoria));
+}
+function pintarRepartoForm() {
+  document.querySelectorAll('#seg-tipo button').forEach(b => b.classList.toggle('activo', b.dataset.valor === tmp.tipo));
+  document.querySelectorAll('#chips-participantes button').forEach(b => b.classList.toggle('activo', tmp.participantes.has(b.dataset.valor)));
+  const z = $('#zona-reparto');
+  if (z) z.innerHTML = htmlZonaReparto();
+}
+/* si cambias la descripción a algo sin regla, vuelve a lo que había antes de aplicar la anterior (salvo lo que tocaste tú) */
+function revertirReglaForm() {
+  const a = tmp.antesRegla;
+  if (!a) return;
+  tmp.antesRegla = null;
+  if (!tmp.catManual) { tmp.categoria = a.categoria; pintarCategoriaForm(); }
+  if (!tmp.repartoManual) {
+    tmp.tipo = a.tipo; tmp.participantes = new Set(a.participantes); tmp.datos = Object.assign({}, a.datos);
+    pintarRepartoForm();
+  }
+}
 function aplicarReglaForm() {
   if (!tmp || tmp.editando || !tmp.grupoId || !$('#desc-gasto')) return;
   const de = $('#desc-gasto'), ti = $('#tienda-gasto');
   const texto = de.value.trim() || (ti && ti.value.trim()) || '';
-  if (!texto) return;
-  const r = reglaComercio(tmp.grupoId, texto);
-  if (!r) return;
+  const r = texto ? reglaComercio(tmp.grupoId, texto) : null;
+  if (!r) { revertirReglaForm(); return; }
+  if (!tmp.antesRegla) {
+    tmp.antesRegla = { categoria: tmp.categoria, tipo: tmp.tipo, participantes: new Set(tmp.participantes), datos: Object.assign({}, tmp.datos) };
+  }
   let cambio = false;
   if (r.categoria && !tmp.catManual && r.categoria !== tmp.categoria) {
     tmp.categoria = r.categoria;
-    document.querySelectorAll('#chips-cat button').forEach(b => b.classList.toggle('activo', b.dataset.valor === tmp.categoria));
+    pintarCategoriaForm();
     cambio = true;
   }
   if (r.reparto && !tmp.repartoManual) {
@@ -822,11 +844,15 @@ function aplicarReglaForm() {
       tmp.tipo = r.reparto.tipo;
       tmp.participantes = new Set(r.reparto.participantes);
       tmp.datos = Object.assign({}, r.reparto.datos);
-      document.querySelectorAll('#seg-tipo button').forEach(b => b.classList.toggle('activo', b.dataset.valor === tmp.tipo));
-      document.querySelectorAll('#chips-participantes button').forEach(b => b.classList.toggle('activo', tmp.participantes.has(b.dataset.valor)));
-      const z = $('#zona-reparto');
-      if (z) z.innerHTML = htmlZonaReparto();
+      pintarRepartoForm();
       cambio = true;
+    }
+  } else if (!r.reparto && !tmp.repartoManual) {
+    // la regla nueva no trae reparto (p. ej. solo una categoría por palabras): vuelve al de antes
+    const a = tmp.antesRegla;
+    if (a && (a.tipo !== tmp.tipo || JSON.stringify([...a.participantes].sort()) !== JSON.stringify([...tmp.participantes].sort()))) {
+      tmp.tipo = a.tipo; tmp.participantes = new Set(a.participantes); tmp.datos = Object.assign({}, a.datos);
+      pintarRepartoForm();
     }
   }
   if (cambio) toast(t(r.historial ? 'reglaAplicada' : 'reglaSugerida'));
@@ -1204,8 +1230,10 @@ function sheetListaCompra(grupoId) {
 function htmlPistaPrecio(it) {
   const mp = mejoresPrecios(it.texto);
   if (!mp.length) return `<span class="item-sub">Añadió ${esc(nombre(it.creadoPor))}</span>`;
-  const otros = mp.slice(1, 3).map(o => `${esc(o.tienda)} ${fmt(o.importe)}`).join(' · ');
-  return `<span class="item-sub precio-pista">💡 <b>${esc(mp[0].tienda)} ${fmt(mp[0].importe)}</b>${otros ? ' · ' + otros : ''}</span>`;
+  const kg = o => (o.peso ? '/kg' : '');
+  const otros = mp.slice(1, 3).map(o => `${esc(o.tienda)} ${fmt(o.importe)}${kg(o)}`).join(' · ');
+  // el nombre del producto que se comparó, para que se vea si es el mismo que buscas
+  return `<span class="item-sub precio-pista">💡 <b>${esc(mp[0].tienda)} ${fmt(mp[0].importe)}${kg(mp[0])}</b> <i>${esc(mp[0].nombre.slice(0, 26))}</i>${otros ? ' · ' + otros : ''}</span>`;
 }
 
 /* ---------- hoja: precios de un artículo de la lista ---------- */
@@ -1225,9 +1253,9 @@ function sheetPreciosItem(id) {
         <span class="item-icono">${i === 0 ? '🏆' : '🏪'}</span>
         <span class="item-cuerpo"><span class="item-titulo">${esc(o.tienda)}</span>
           <span class="item-sub">${esc(o.nombre)} · ${fechaBonita(o.fecha)}${o.origen === 'ticket' ? ' · ticket' : ''}</span></span>
-        <span class="item-importe">${fmt(o.importe)}</span>
+        <span class="item-importe">${fmt(o.importe)}${o.peso ? '/kg' : ''}</span>
       </div>`).join('')}
-      <p class="nota-form" style="margin-top:10px">Mira el tamaño del envase: 1 L y 6 L no se comparan igual. Sale de vuestros tickets y de lo que anotéis aquí.</p>`
+      <p class="nota-form" style="margin-top:10px">Mira que sea el mismo producto y tamaño: el nombre sale tal cual en el ticket. Sale de vuestros tickets (precio por unidad si lo traen) y de lo que anotéis aquí.</p>`
       : `<p class="nota-form" style="margin:0 0 14px">Aún no sé dónde es más barato. Anota un precio aquí abajo, o escanea un ticket al añadir un gasto: la tienda se pone sola y yo me quedo con los precios.</p>`}
     <div class="subtitulo">Anotar un precio</div>
     <div class="fila-2">
@@ -1260,7 +1288,7 @@ function guardarPrecio() {
   const tienda = $('#precio-tienda').value.trim().slice(0, 30);
   const imp = parseImporteMon($('#precio-importe').value, monedaPareja());
   if (!tienda) return errorForm('Pon la tienda');
-  if (!imp || imp <= 0) return errorForm(t('importeInvalido'));
+  if (!imp || imp <= 0 || imp > 10000000) return errorForm(t('importeInvalido'));
   estado.precios.push({ id: uid(), nombre: it.texto.slice(0, 60), tienda, importe: imp, fecha: hoyISO(), creadoPor: disp.yo, mod: ahora() });
   if (estado.precios.length > 500) estado.precios.sort((a, b) => b.fecha.localeCompare(a.fecha)).length = 500;
   guardar(); vibrar(10);
@@ -1441,16 +1469,20 @@ function enriquecerCaptura(m, gr) {
   m.cat = (r && r.categoria) || '📦';
   m.reparto = r && r.reparto ? r.reparto : null;
 }
-function etiquetaRepartoCaptura(m) {
+function etiquetaRepartoCaptura(m, gr) {
   const r = m.reparto;
-  if (!r || r.tipo === 'mitad') return '';
+  if (!r) return '';
+  if (r.tipo === 'mitad') return r.participantes.length < gr.miembros.length ? 'entre ' + r.participantes.map(nombre).join(', ') : '';
   if (r.tipo === 'uno') return t('todoPara', nombre(Object.keys(r.datos)[0] || r.participantes[0]));
   return r.tipo === 'porcentaje' ? t('porcentaje') : t('cuotas');
 }
-function htmlFilaCaptura(m, i, gr) {
+function etiquetasCaptura(m, gr) {
   const otroMes = m.fecha && m.fecha.slice(0, 7) !== tmp.ym;
-  const etiquetas = [m.fecha ? fechaBonita(m.fecha) : t('capSinFecha'), m.ingreso ? t('capIngreso') : '',
-    m.dup ? t('capYaEsta') : '', otroMes ? t('capOtroMes') : '', etiquetaRepartoCaptura(m)].filter(Boolean).join(' · ');
+  return [m.fecha ? fechaBonita(m.fecha) : t('capSinFecha'), m.ingreso ? t('capIngreso') : '',
+    m.dup ? t('capYaEsta') : '', otroMes ? t('capOtroMes') : '', etiquetaRepartoCaptura(m, gr)].filter(Boolean).join(' · ');
+}
+function htmlFilaCaptura(m, i, gr) {
+  const etiquetas = etiquetasCaptura(m, gr);
   return `<div class="cap-fila${m.sel ? '' : ' cap-off'}">
     <input type="checkbox" class="cap-check" data-action-check="mov-captura" data-idx="${i}" ${m.sel ? 'checked' : ''} aria-label="${esc(m.desc)}">
     <span class="cap-cuerpo">
@@ -2082,8 +2114,10 @@ async function procesarTicket(archivo) {
     if (res.fecha) { const f = $('#fecha-gasto'); if (f) f.value = res.fecha; }
     if (res.tienda) {
       const ti = $('#tienda-gasto'), de = $('#desc-gasto');
-      if (ti && !ti.value) ti.value = res.tienda;
-      if (de && !de.value) de.value = res.tienda;
+      // se rellena si está vacío o si lo puso el escáner con otro ticket; lo escrito por ti no se toca
+      if (ti && (!ti.value || ti.value === tmp.tiendaAuto)) ti.value = res.tienda;
+      if (de && (!de.value || de.value === tmp.tiendaAuto)) de.value = res.tienda;
+      tmp.tiendaAuto = res.tienda;
       aplicarReglaForm();
     }
     tmp.items = res.lineas.slice(0, 60);
@@ -2608,6 +2642,7 @@ document.addEventListener('input', e => {
     }
     return;
   }
+  if (el.dataset && el.dataset.parte !== undefined && tmp) tmp.repartoManual = true; // lo escrito a mano no se pisa
   // autocompletar la última parte en reparto exacto (solo con 2 participantes)
   if (el.dataset && el.dataset.parte && tmp.tipo === 'exacto' && tmp.participantes && tmp.participantes.size === 2) {
     const gr = grupo(tmp.grupoId);
@@ -2702,8 +2737,15 @@ document.addEventListener('change', e => {
     const m = (tmp.capMovs || [])[+el.dataset.idx];
     const gr = grupo(tmp.grupoId);
     if (m && gr) {
-      if (el.dataset.cap === 'desc') m.desc = el.value.trim().slice(0, 60);
-      else if (el.dataset.cap === 'cat') m.cat = el.value;
+      if (el.dataset.cap === 'desc') {
+        m.desc = el.value.trim().slice(0, 60);
+        if (!m.catManual) {
+          // al corregir el nombre se vuelve a buscar la categoría y el reparto del comercio nuevo
+          enriquecerCaptura(m, gr);
+          const fila = el.closest('.cap-fila');
+          if (fila) { fila.querySelector('.cap-cat').value = m.cat; fila.querySelector('small').textContent = etiquetasCaptura(m, gr); }
+        }
+      } else if (el.dataset.cap === 'cat') { m.cat = el.value; m.catManual = true; }
       else {
         const v = parseImporteMon(el.value, gr.moneda);
         if (v && v > 0) m.importe = v; else el.value = aDecimalMon(m.importe, gr.moneda);

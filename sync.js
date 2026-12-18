@@ -31,7 +31,7 @@
   const SYNC = window.SYNC = {
     estado: 'sin-sala', // sin-sala | conectando | conectado | desconectado
     programarEnvio, crearSala, unirseSala, salirSala, iniciar,
-    _interno: { fusionar: (...a) => fusionar(...a), aplicarRemoto: (...a) => aplicarRemoto(...a) }
+    _interno: { fusionar: (...a) => fusionar(...a), aplicarRemoto: (...a) => aplicarRemoto(...a), hashEstado: e => hashEstado(e) }
   };
 
   function codigoNuevo() {
@@ -81,10 +81,27 @@
   }
 
   /* ---------- fusión de estados ---------- */
+  /* Orden y claves canónicos: dos móviles con lo mismo pero en distinto orden (cada uno pone antes lo suyo)
+     deben tener la misma huella; si no, cada uno cree que el otro va atrasado y se reenvían el estado sin fin. */
+  function canon(v) {
+    if (Array.isArray(v)) {
+      const a = v.map(canon);
+      if (a.length && a.every(x => x && typeof x === 'object' && typeof x.id === 'string')) {
+        a.sort((p, q) => (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
+      }
+      return a;
+    }
+    if (v && typeof v === 'object') {
+      const o = {};
+      for (const k of Object.keys(v).sort()) o[k] = canon(v[k]);
+      return o;
+    }
+    return v;
+  }
   function hashEstado(e) {
     // huella barata y estable (sin el mod global)
     const copia = Object.assign({}, e, { mod: 0 });
-    const s = JSON.stringify(copia);
+    const s = JSON.stringify(canon(copia));
     let h = 0;
     for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) | 0; }
     return h + ':' + s.length;

@@ -275,7 +275,12 @@ function sanearEstado(bruto) {
       tasa: Number.isFinite(Number(g.tasa)) && Number(g.tasa) > 0 ? Number(g.tasa) : 1,
       pagadoPor, partes, reparto: sanearReparto(g.reparto, Object.keys(partes)),
       categoria: sEmoji(g.categoria || '📦'), fecha: vFecha(g.fecha) ? g.fecha : hoyISO(),
-      items: (Array.isArray(g.items) ? g.items : []).slice(0, 60).map(it => ({ desc: sTx(it && it.desc, 48), importe: sInt(it && it.importe) })),
+      items: (Array.isArray(g.items) ? g.items : []).slice(0, 60).map(it => {
+        const x = { desc: sTx(it && it.desc, 48), importe: sInt(it && it.importe) };
+        const u = sInt(it && it.unit);                   // precio por unidad (o por kilo) si el ticket lo traía
+        if (u > 0) { x.unit = u; if (it.peso === true) x.peso = true; }
+        return x;
+      }),
       mod: vISO(g.mod) ? g.mod : (vISO(g.creadoEl) ? g.creadoEl : ahora())
     });
   }
@@ -596,15 +601,51 @@ const sinTildesN = x => String(x == null ? '' : x).normalize('NFD').replace(/[\u
 const palabrasDe = x => sinTildesN(x).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
 /* singular a lo bruto: leches → leche, huevos → huevo (solo palabras largas) */
 const singularDe = w => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w);
+const PALABRAS_VACIAS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'en', 'y', 'a', 'al', 'para', 'sin', 'un', 'una']);
+/* formas de una palabra: ella, sin «s» y sin «es» (leches → leche, limones → limon, yogures → yogur) */
+const formasDe = w => {
+  const f = [w];
+  if (w.length > 3 && w.endsWith('s')) {
+    f.push(w.slice(0, -1));
+    if (w.length > 4 && w.endsWith('es')) f.push(w.slice(0, -2));
+  }
+  return f;
+};
+/* «1,5 l» → «1p5l», «500 g» → «500g»: un tamaño es una sola palabra */
+const juntaTamanos = x => sinTildesN(x).toLowerCase()
+  .replace(/(\d)[.,](?=\d)/g, '$1p').replace(/(\d)\s+(?=(?:l|ml|cl|kg|g|gr|ud|uds)\b)/g, '$1');
+const esTamano = w => /\d/.test(w) && !/^\d+$/.test(w);   // «1l», «500g»; un número suelto es una cantidad
+const _cacheLinea = new Map();
+const tokensLinea = linea => {
+  let t0 = _cacheLinea.get(linea);
+  if (!t0) {
+    t0 = palabrasDe(juntaTamanos(linea)).filter(w => !PALABRAS_VACIAS.has(w)).map(w => ({ w, formas: formasDe(w) }));
+    if (_cacheLinea.size > 6000) _cacheLinea.clear();
+    _cacheLinea.set(linea, t0);
+  }
+  return t0;
+};
+const tokensBusqueda = busca => palabrasDe(juntaTamanos(busca))
+  .filter(w => !PALABRAS_VACIAS.has(w) && !/^\d+$/.test(w)).map(w => ({ w, tam: esTamano(w), formas: formasDe(w) }));
 
 /* ¿«busca» (lo de la lista, p. ej. «leche») es lo que dice una línea de ticket («LECHE ENTERA 1L»)?
-   Cada palabra de lo buscado tiene que salir en la línea; las palabras cortas, enteras (pan ≠ panceta). */
-function coincideProducto(busca, linea) {
-  const b = palabrasDe(busca).map(singularDe).filter(w => w.length > 1);
-  if (!b.length) return false;
-  const l = palabrasDe(linea).map(singularDe);
-  return b.every(w => l.some(x => x === w || (w.length >= 5 && x.startsWith(w))));
+   null = no; si sí: { extras: palabras de la línea que no pedías, inicio: ¿la línea empieza por lo que buscas? }.
+   Cada palabra buscada tiene que salir en la línea (en singular o plural); un tamaño («1,5l») tiene que salir igual. */
+function puntuaProducto(b, linea) {
+  if (!b.length) return null;
+  const l = tokensLinea(linea);
+  const usados = new Set();
+  for (const q of b) {
+    const i = l.findIndex((x, idx) => !usados.has(idx) && (q.tam ? x.w === q.w : x.formas.some(f => q.formas.includes(f))));
+    if (i < 0) return null;
+    usados.add(i);
+  }
+  const primera = l.find(x => !/^\d+$/.test(x.w));
+  const inicio = !!primera && primera.formas.some(f => b[0].formas.includes(f));
+  const extras = l.filter((x, idx) => !usados.has(idx) && !/\d/.test(x.w)).length;
+  return { extras, inicio };
 }
+const coincideProducto = (busca, linea) => puntuaProducto(tokensBusqueda(busca), linea) !== null;
 
 const CADENAS = [
   ['Mercadona', /\bmercadona\b/], ['Lidl', /\blidl\b/], ['Carrefour', /\bcarrefour\b/],
@@ -621,44 +662,61 @@ function detectarCadena(texto) {
   return '';
 }
 const tiendaDeGasto = g => g.tienda || detectarCadena(g.desc);
+/* «MERCADONA S.A.» y «Mercadona» son la misma tienda */
+const tiendaCanonica = t0 => detectarCadena(t0) || String(t0 || '').trim();
 
 /* todas las veces que se ha visto un producto con precio: en líneas de tickets escaneados y en precios a mano.
-   Solo en la moneda de la pareja, para que se puedan comparar. */
+   Solo en la moneda de la pareja, para que se puedan comparar. El precio es el UNITARIO si el ticket lo trae. */
 function ofertasPrecio(texto) {
   const moneda = monedaPareja();
+  const b = tokensBusqueda(texto);
   const out = [];
+  if (!b.length) return out;
   for (const g of estado.gastos) {
     const tienda = tiendaDeGasto(g);
     if (!tienda || g.moneda !== moneda) continue;
     for (const it of g.items || []) {
-      if (it.importe > 0 && coincideProducto(texto, it.desc)) out.push({ tienda, importe: it.importe, fecha: g.fecha, nombre: it.desc, origen: 'ticket' });
+      if (!(it.importe > 0)) continue;
+      const p = puntuaProducto(b, it.desc);
+      if (!p) continue;
+      out.push({ tienda: tiendaCanonica(tienda), importe: it.unit || it.importe, peso: !!(it.unit && it.peso), fecha: g.fecha, mod: g.mod,
+        nombre: it.desc, origen: 'ticket', fuente: g.id, extras: p.extras, inicio: p.inicio });
     }
   }
   for (const p of estado.precios) {
-    if (coincideProducto(texto, p.nombre)) out.push({ tienda: p.tienda, importe: p.importe, fecha: p.fecha, nombre: p.nombre, origen: 'manual', id: p.id });
+    const q = puntuaProducto(b, p.nombre);
+    if (q) out.push({ tienda: tiendaCanonica(p.tienda), importe: p.importe, peso: false, fecha: p.fecha, mod: p.mod,
+      nombre: p.nombre, origen: 'manual', id: p.id, fuente: p.id, extras: q.extras, inicio: q.inicio });
   }
   return out;
 }
+/* ¿es `o` mejor referencia que `p` para la misma tienda? lo más reciente; en la misma compra, lo más parecido y luego lo más barato */
+const mejorOferta = (o, p) => {
+  if (o.fecha !== p.fecha) return o.fecha > p.fecha;
+  if (o.fuente !== p.fuente && String(o.mod) !== String(p.mod)) return String(o.mod) > String(p.mod);
+  return o.extras !== p.extras ? o.extras < p.extras : o.importe < p.importe;
+};
 /* lo último que se vio en cada tienda, de más barato a más caro */
 function mejoresPrecios(texto) {
+  let ofertas = ofertasPrecio(texto);
+  if (ofertas.some(o => o.inicio)) ofertas = ofertas.filter(o => o.inicio);   // «arroz con leche» no es «leche»
+  const sinPeso = ofertas.filter(o => !o.peso);
+  if (sinPeso.length) ofertas = sinPeso;                                       // €/kg y precio por unidad no se mezclan
   const porTienda = new Map();
-  for (const o of ofertasPrecio(texto)) {
+  for (const o of ofertas) {
     const k = palabrasDe(o.tienda).join(' ');
     const previa = porTienda.get(k);
-    if (!previa || o.fecha > previa.fecha || (o.fecha === previa.fecha && o.importe < previa.importe)) porTienda.set(k, o);
+    if (!previa || mejorOferta(o, previa)) porTienda.set(k, o);
   }
   return [...porTienda.values()].sort((a, b) => a.importe - b.importe || b.fecha.localeCompare(a.fecha));
 }
 
 /* ---- categoría y reparto automáticos ---- */
-const PALABRAS_SUELTAS = new Set(['de', 'la', 'el', 'los', 'las', 'del', 'en', 'pago', 'compra', 'tarjeta', 'movil', 'bizum', 'recibo', 'com', 'www', 'sl', 'sa']);
-/* el comercio de una descripción: su primera palabra con significado («MERCADONA VALENCIA» → mercadona) */
-function claveComercio(desc) {
-  for (const w of palabrasDe(desc)) {
-    if (w.length >= 3 && !/^\d+$/.test(w) && !PALABRAS_SUELTAS.has(w)) return singularDe(w);
-  }
-  return '';
-}
+const PALABRAS_SUELTAS = new Set(['de', 'la', 'el', 'los', 'las', 'del', 'en', 'pago', 'compra', 'tarjeta', 'movil', 'bizum', 'recibo', 'com', 'www',
+  'sl', 'sa', 'con', 'tarj', 'tpv', 'ref', 'paypal', 'cargo', 'compras', 'pagos', 'transferencia', 'recibido', 'adeudo', 'domiciliacion']);
+/* descripción limpia de un gasto (sin envoltorios de banco ni números) para reconocer al mismo comercio */
+const normComercio = desc => palabrasDe(desc)
+  .filter(w => w.length >= 2 && !/^\d+$/.test(w) && !PALABRAS_SUELTAS.has(w) && !PALABRAS_VACIAS.has(w)).map(singularDe).join(' ');
 const CATEGORIA_PALABRAS = [
   ['🛒', ['mercadona', 'lidl', 'carrefour', 'dia', 'alcampo', 'eroski', 'consum', 'aldi', 'ahorramas', 'caprabo', 'condis', 'bonpreu', 'gadis', 'froiz', 'supeco', 'supermercado', 'hipermercado', 'fruteria', 'carniceria', 'panaderia', 'pescaderia']],
   ['🍽️', ['uber eats', 'restaurante', 'bar', 'cafeteria', 'cafe', 'cerveceria', 'pizzeria', 'hamburgueseria', 'burger', 'mcdonald', 'kebab', 'tapas', 'glovo', 'justeat', 'telepizza', 'starbucks', 'taberna', 'heladeria', 'bocadillo']],
@@ -669,36 +727,43 @@ const CATEGORIA_PALABRAS = [
   ['💊', ['farmacia', 'parafarmacia', 'clinica', 'dentista', 'medico', 'optica', 'hospital', 'fisio', 'fisioterapeuta']],
   ['🎁', ['regalo', 'floristeria', 'flores', 'juguete', 'juguetes']]
 ];
+/* palabras enteras (en singular las dos partes), sin prefijos: «bar» no es «Barcelona» */
 function categoriaPorPalabras(desc) {
   const ws = palabrasDe(desc).map(singularDe);
   const txt = ws.join(' ');
   for (const [cat, claves] of CATEGORIA_PALABRAS) {
     for (const k of claves) {
-      if (k.includes(' ') ? txt.includes(k) : ws.some(w => w === k || (k.length >= 5 && w.startsWith(k)))) return cat;
+      if (k.includes(' ') ? txt.includes(k) : ws.includes(singularDe(k))) return cat;
     }
   }
   return null;
 }
 /* qué hacer con un gasto nuevo de este comercio: lo mismo que la última vez (categoría y reparto) o,
    si no hay historial, la categoría que sugieren las palabras («Repsol» → 🚗). Sin tablas nuevas que
-   sincronizar: se aprende leyendo los gastos que ya están anotados en los dos móviles. */
+   sincronizar: se aprende leyendo los gastos que ya están anotados en los dos móviles.
+   «El mismo comercio» = la misma descripción limpia, o la misma cadena conocida (Mercadona Centro = Mercadona Sur);
+   «Alquiler» y «Alquiler coche» NO se mezclan. */
 function reglaComercio(gid, desc) {
   const gr = grupo(gid);
-  const k = claveComercio(desc);
-  if (!gr || !k) return null;
-  const previos = gastosDe(gid).filter(g => claveComercio(g.desc) === k)
+  const n = normComercio(desc);
+  if (!gr || !n) return null;
+  const cadena = detectarCadena(desc);
+  const previos = gastosDe(gid)
+    .filter(g => normComercio(g.desc) === n || (cadena && (detectarCadena(g.desc) === cadena || detectarCadena(g.tienda) === cadena)))
     .sort((a, b) => String(b.mod).localeCompare(String(a.mod)));
   let reparto = null, categoria = null;
+  const porPalabras = categoriaPorPalabras(desc);
   if (previos.length) {
     const r = previos[0].reparto;
     // un reparto «exacto» no sirve para otro importe; el resto sí
     if (r && ['mitad', 'uno', 'porcentaje', 'cuotas'].includes(r.tipo) && r.participantes.every(p => gr.miembros.includes(p))) {
       reparto = { tipo: r.tipo, participantes: r.participantes.slice(), datos: Object.assign({}, r.datos) };
     }
-    const conCat = previos.find(g => g.categoria && g.categoria !== '📦'); // «otros» es el valor por defecto, no una decisión
-    if (conCat) categoria = conCat.categoria;
+    // «otros» y «🛒» son lo que trae el formulario por defecto: no cuentan como decisión si las palabras dicen otra cosa
+    const conCat = previos.find(g => g.categoria && g.categoria !== '📦');
+    if (conCat && !(conCat.categoria === '🛒' && porPalabras && porPalabras !== '🛒')) categoria = conCat.categoria;
   }
-  if (!categoria) categoria = categoriaPorPalabras(desc);
+  if (!categoria) categoria = porPalabras;
   return categoria || reparto ? { categoria, reparto, historial: previos.length > 0 } : null;
 }
 
