@@ -131,15 +131,18 @@
       const url = URL.createObjectURL(archivo);
       const img = new Image();
       img.onload = () => {
-        const MAX = 3200;
+        const MAX = 3200, MIN = 1500;
         let { width: w, height: h } = img;
-        if (Math.max(w, h) > MAX) {
-          const f = MAX / Math.max(w, h);
-          w = Math.round(w * f); h = Math.round(h * f);
-        }
+        let escala = 1;
+        if (Math.max(w, h) > MAX) escala = MAX / Math.max(w, h);
+        // ampliar las capturas pequeñas (la app de la tarjeta o el envío encogen la imagen y
+        // la coma de «2,80» desaparece): con más píxeles el OCR la conserva mejor
+        else if (Math.max(w, h) < MIN) escala = Math.min(2.4, MIN / Math.max(w, h));
+        w = Math.round(w * escala); h = Math.round(h * escala);
         const c = document.createElement('canvas');
         c.width = w; c.height = h;
         const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, w, h);
         URL.revokeObjectURL(url);
         const px = ctx.getImageData(0, 0, w, h);
@@ -215,9 +218,46 @@
     return null;
   }
 
-  const RE_IMPORTE = /(^|[^\d.,:])([-+\u2212\u2013\u2014]?)\s*((?:\d{1,3}(?:[.\u00a0\u202f]\d{3})+|\d+)[.,]\d{2})(?![\d])(?:\s*(?:€|eur\b|euros?\b|\$|£))?/gi;
+  const SIGNO = '[-+\u2212\u2013\u2014]';
+  // importe pegado a un símbolo de moneda: lo más fiable en una app de tarjeta (acepta enteros «50 €»)
+  const RE_CON_SIMBOLO = new RegExp(`(${SIGNO}?)\\s*(\\d[\\d.,\\u00a0\\u202f]*?\\d|\\d)\\s*(?:€|eur\\b|euros?\\b|\\$|£)`, 'gi');
+  // respaldo: importe con 2 decimales aunque no haya símbolo (algunos listados)
+  const RE_DECIMAL = new RegExp(`(${SIGNO}?)\\s*(\\d{1,3}(?:[.\\u00a0\\u202f]\\d{3})+[.,]\\d{2}|\\d+[.,]\\d{2})(?!\\d)`, 'g');
   const RE_NO_MOVIMIENTO = /\b(saldo|balance|disponible|l[ií]mite|total|resumen|dispuesto|gastado|este mes|pendiente de|ingresos del|gastos del|movimientos)\b/i;
   const RE_INGRESO = /\b(n[oó]mina|abono|ingreso|reembolso|devoluci[oó]n|transferencia recibida|recibido)\b/i;
+  // traspasos entre cuentas propias: no son un gasto compartido (el «+» se pierde a veces en la foto)
+  const RE_TRASPASO = /[\u2192\u2794\u27a4\u279c]|(^|\s)>(\s|$)|\btraspaso\b|\btransferencia\b|\bentre cuentas\b|tarjeta de cr[eé]dito/i;
+
+  /* importe europeo de una cadena a céntimos: «1.234,56»→123456, «4,760»→476 (decimal con ruido),
+     «1.234»→123400 (miles), «150»→15000, «2, 98»→298. El punto con 3 cifras es miles; la coma, decimales. */
+  function valorEuropeo(bruto, factor) {
+    const s = String(bruto).replace(/[\s\u00a0\u202f]/g, '');
+    if (!/\d/.test(s)) return null;
+    const m = s.match(/[.,](\d+)$/);
+    if (!m) { const n = parseInt(s.replace(/[.,]/g, ''), 10); return isFinite(n) ? n * factor : null; }
+    const sep = s.charAt(s.length - m[0].length);
+    const tail = m[1];
+    const ent = s.slice(0, s.length - m[0].length).replace(/[.,]/g, '') || '0';
+    if (tail.length === 3 && sep === '.') { const n = parseInt(ent + tail, 10); return isFinite(n) ? n * factor : null; }
+    const cent = tail.length === 1 ? parseInt(tail, 10) * 10 : parseInt(tail.slice(0, 2), 10);
+    const n = parseInt(ent, 10);
+    return isFinite(n) ? n * factor + Math.round(cent / 100 * factor) : null;
+  }
+
+  /* limpia el nombre del comercio: quita la basura del logo al principio («S Suma»→«Suma»,
+     «(a) Mercadona»→«Mercadona») y los tokens repetidos seguidos. */
+  function limpiarComercio(desc) {
+    let toks = desc.replace(/[€$£*·:_|]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    while (toks.length > 1) {
+      const t = toks[0].replace(/[^A-Za-zÀ-ÿ0-9]/g, '');
+      const quedaReal = toks.slice(1).some(x => /[A-Za-zÀ-ÿ]{3,}/.test(x));
+      if (quedaReal && (t.length <= 2 || /^\d+$/.test(t) || !/[A-Za-zÀ-ÿ]/.test(toks[0]))) toks.shift();
+      else break;
+    }
+    const salida = [];
+    for (const w of toks) if (salida[salida.length - 1] !== w) salida.push(w); // «Plenergy Plenergy»→«Plenergy»
+    return salida.join(' ').replace(/^[\s\-\u2013\u2014+.,]+|[\s\-\u2013\u2014+.,]+$/g, '').trim();
+  }
 
   /* texto OCR del listado de movimientos → [{ desc, importe (céntimos), fecha|null, ingreso }]
      Las cabeceras de fecha («12 octubre», «Hoy») valen para los movimientos que siguen. */
@@ -234,12 +274,14 @@
     for (const cruda of String(texto).split(/\n/)) {
       let linea = cruda.replace(/[|_]/g, ' ').replace(/[ \t]+/g, ' ').trim();
       if (!linea) continue;
+      linea = linea.replace(/([.,])\s+(?=\d{2}(?!\d))/g, '$1'); // «2, 98 €» → «2,98 €» (espacio que mete el OCR)
 
       const f = extraerFecha(linea, hoy);
       let fechaLinea = null;
       if (f) { fechaLinea = f.fecha; linea = f.resto.replace(/\s+/g, ' ').trim(); }
 
-      const importes = [...linea.matchAll(RE_IMPORTE)];
+      let importes = [...linea.matchAll(RE_CON_SIMBOLO)];
+      if (!importes.length) importes = [...linea.matchAll(RE_DECIMAL)];
       if (!importes.length) {
         // sin importe: cabecera de fecha, o nombre del comercio con el importe en otra línea
         if (fechaLinea && !/[A-Za-zÀ-ÿ]{3,}/.test(linea)) fechaActual = fechaLinea;
@@ -251,19 +293,17 @@
       }
 
       const im = importes[importes.length - 1];
-      let num = im[3].replace(/[\s\u00a0\u202f]/g, '');
-      const dec = num.slice(-2);
-      num = num.slice(0, -3).replace(/[.,]/g, '');
-      const importe = Math.round(parseFloat(num + '.' + dec) * factor);
-      if (!(importe > 0) || importe > 100000000) { continue; }
+      const importe = valorEuropeo(im[2], factor);
+      if (!(importe > 0) || importe > 100000000) continue;
 
-      let desc = linea.replace(RE_IMPORTE, (todo, antes) => antes + ' ').replace(/[€$£*·:_|]+/g, ' ').replace(/^[\s\-–—+.,]+|[\s\-–—+.,]+$/g, '').replace(/\s+/g, ' ').trim();
-      if (desc.length < 2 && descPendiente) desc = descPendiente;
+      // la descripción es la línea sin el importe
+      let desc = limpiarComercio((linea.slice(0, im.index) + ' ' + linea.slice(im.index + im[0].length)));
+      if (desc.length < 2 && descPendiente) desc = limpiarComercio(descPendiente);
       descPendiente = null;
       if (desc.length < 2 || /^\d+$/.test(desc) || RE_NO_MOVIMIENTO.test(desc)) continue;
 
-      const signo = im[2];
-      const ingreso = signo === '+' || (!signo && RE_INGRESO.test(desc));
+      const signo = im[1];
+      const ingreso = signo === '+' || (!signo && RE_INGRESO.test(desc)) || RE_TRASPASO.test(desc);
       movs.push({ desc: desc.slice(0, 60), importe, fecha: fechaLinea || fechaActual, ingreso });
       if (movs.length >= 200) break;
     }

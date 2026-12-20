@@ -69,6 +69,7 @@ es: {
   // cada mes es una cuenta distinta
   tienda: 'Tienda (para comparar precios)', tiendaPlaceholder: 'Mercadona, Lidl…',
   reglaAplicada: '✨ Categoría y reparto como la última vez', reglaSugerida: '✨ Categoría sugerida',
+  gastoNeutro: 'Ojo: lo paga y se lo queda la misma persona, así que no cambia lo que se debe 🤔',
   esteMes: 'Este mes', esteMesEnPaz: 'Este mes estáis en paz 🕊️ — abajo hay meses anteriores sin cerrar',
   koalaMesPendiente: '{0} debe {1} de {2} 📅 ¿lo saldáis?', mesesPendientesTitulo: 'Otros meses sin cerrar', saldarMes: '💸 Saldar este mes',
   mesAnterior: 'Mes anterior', mesSiguiente: 'Mes siguiente',

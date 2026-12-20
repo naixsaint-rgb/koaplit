@@ -995,6 +995,8 @@ function guardarGasto() {
   gr.repartoDef = { tipo: tmp.tipo, participantes: parts, datos };
   gr.mod = ahora();
   guardar(); vibrar(12); cerrarSheet(); render();
+  // aviso si el gasto no cambia lo que se debe: quien paga se lo queda entero (queda en cero)
+  if ((partes[tmp.pagadoPor] || 0) === importe) toast(t('gastoNeutro'));
 }
 
 /* ---------- hoja: detalle gasto ---------- */
@@ -1469,7 +1471,9 @@ function preseleccionarCaptura(lista) {
 function enriquecerCaptura(m, gr) {
   const r = reglaComercio(gr.id, m.desc);
   m.cat = (r && r.categoria) || '📦';
-  m.reparto = r && r.reparto ? r.reparto : null;
+  // al importar la tarjeta en bloque, SIEMPRE a medias por defecto: nunca «todo para uno»,
+  // porque un gasto «pagó X · todo para X» da cero y parecería que no cuenta. La categoría sí se aprende.
+  m.reparto = r && r.reparto && r.reparto.tipo !== 'uno' ? r.reparto : null;
 }
 function etiquetaRepartoCaptura(m, gr) {
   const r = m.reparto;
