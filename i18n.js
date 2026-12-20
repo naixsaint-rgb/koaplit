@@ -38,7 +38,7 @@ es: {
   notaUno: 'Todo el gasto cuenta para esa persona.',
   quienLoAsume: '¿Quién lo asume entero?', parteDe: 'Parte de {0}', tasaCambio: 'Tasa → {0}',
   tasaAyuda: '1 {0} = {1} {2}. Ajústala si hace falta.',
-  escanearTicket: '📷 Escanear ticket', escaneando: 'Leyendo el ticket… 🔍 ({0}%)',
+  escanearTicket: '📷 Escanear o subir foto del ticket', escaneando: 'Leyendo el ticket… 🔍 ({0}%)',
   ticketLeido: 'Ticket leído: total {0} ✓', ticketSinTotal: 'No encontré el total; revisa las líneas detectadas.',
   ticketError: 'No pude leer ese ticket 🙈 Prueba con más luz.',
   lineasDetectadas: 'Líneas detectadas', usarSeleccion: 'Usar selección ({0})', usarTotal: 'Usar total: {0}',
@@ -73,7 +73,7 @@ es: {
   koalaMesPendiente: '{0} debe {1} de {2} 📅 ¿lo saldáis?', mesesPendientesTitulo: 'Otros meses sin cerrar', saldarMes: '💸 Saldar este mes',
   mesAnterior: 'Mes anterior', mesSiguiente: 'Mes siguiente',
   // importar movimientos desde capturas de la tarjeta
-  capturasBtn: '📸 Capturas', capMesBtn: 'Importar capturas en este mes', capTitulo: '📸 Importar de capturas',
+  capturasBtn: '📸 Capturas', capturasGrande: '📸 Subir capturas de la tarjeta', capMesBtn: 'Importar capturas en este mes', capTitulo: '📸 Importar de capturas',
   capAyuda: 'Sube capturas de la app de tu tarjeta. Leo los movimientos en el propio móvil (nada sale de aquí) y tú eliges cuáles entran en el mes.',
   capMes: 'Mes al que se añaden', capElegir: '📷 Elegir capturas', capLeyendo: 'Leyendo captura {0} de {1}… {2}%',
   capDetectados: '{0} movimientos detectados', capTodos: 'Todos', capNinguno: 'Ninguno',

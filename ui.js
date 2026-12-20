@@ -500,12 +500,14 @@ function vGastos() {
     </div>`;
   }
 
+  // subir capturas de la tarjeta: botón grande, que no se pierda
+  h += `<button type="button" class="btn-suave btn-bloque boton-capturas" data-action="abrir-capturas">${t('capturasGrande')}</button>`;
+
   // barra de herramientas
   h += `<div class="chips" style="margin-top:12px">
     <button type="button" data-action="abrir-totales">${t('totales')}</button>
     <button type="button" data-action="abrir-recurrentes">${t('recurrentes')}</button>
     <button type="button" data-action="abrir-csv">${t('importarCSV')}</button>
-    <button type="button" data-action="abrir-capturas">${t('capturasBtn')}</button>
   </div>`;
 
   // búsqueda
@@ -788,7 +790,7 @@ function sheetGasto(g, grupoId) {
       ${g ? `<button class="btn-suave btn-peligro" data-action="eliminar-gasto" data-id="${g.id}">🗑️</button>` : ''}
       <button class="btn-principal" data-action="guardar-gasto">${g ? t('guardarCambios') : t('anadirGastoBtn')}</button>
     </div>
-    <input type="file" id="foto-ticket" accept="image/*" capture="environment" hidden>
+    <input type="file" id="foto-ticket" accept="image/*" hidden>
   `);
   if (!g) setTimeout(() => { const el = $('#imp-gasto'); if (el) el.focus(); }, 350);
 }
