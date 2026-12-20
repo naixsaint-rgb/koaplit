@@ -507,6 +507,7 @@ function vGastos() {
   h += `<div class="chips" style="margin-top:12px">
     <button type="button" data-action="abrir-totales">${t('totales')}</button>
     <button type="button" data-action="abrir-recurrentes">${t('recurrentes')}</button>
+    ${pagosDe(grupoActivo).length ? `<button type="button" data-action="abrir-pagos">${t('verPagos')}</button>` : ''}
     <button type="button" data-action="abrir-csv">${t('importarCSV')}</button>
   </div>`;
 
@@ -1435,6 +1436,28 @@ function importarCSVConfirmar() {
   toast(t('csvImportado', n));
 }
 
+/* ---------- hoja: pagos registrados (deshacer un "saldar") ---------- */
+function sheetPagos(grupoId) {
+  const gr = grupo(grupoId || grupoActivo) || grupoPareja();
+  tmp = { pagosGrupoId: gr.id };
+  const pagos = pagosDe(gr.id).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || String(b.mod).localeCompare(String(a.mod)));
+  abrirSheet(`
+    <h3 class="sheet-titulo">${t('pagosTitulo')}
+      <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
+    </h3>
+    ${!pagos.length ? `<div class="vacio"><span class="vacio-emoji">🤝</span><p>${t('pagosVacio')}</p></div>` : pagos.map(p => `
+      <div class="item-linea">
+        <span class="item-icono">🤝</span>
+        <span class="item-cuerpo">
+          <span class="item-titulo">${emojiDe(p.de)} ${esc(nombre(p.de))} → ${esc(nombre(p.para))} ${emojiDe(p.para)}</span>
+          <span class="item-sub">${fechaBonita(p.fecha)}${p.mes ? ' · ' + mesBonito(p.mes) : ''}</span>
+        </span>
+        <span class="item-importe tinta-menta">${fmtMon(p.importe, gr.moneda)}</span>
+        <button class="btn-suave btn-peligro" style="padding:8px 12px;margin-left:8px" data-action="deshacer-pago" data-id="${p.id}">${t('deshacerPago')}</button>
+      </div>`).join('')}
+  `);
+}
+
 /* ---------- hoja: importar movimientos desde capturas de la tarjeta ---------- */
 function sheetCapturas(ym) {
   const gr = grupo(grupoActivo) || grupoPareja();
@@ -1466,7 +1489,8 @@ function preseleccionarCaptura(lista) {
   const gr = grupo(tmp.grupoId);
   for (const m of (lista || tmp.capMovs)) {
     m.dup = capturaYaAnotada(gr, m);
-    m.sel = !m.ingreso && !m.dup && (!m.fecha || m.fecha.slice(0, 7) === tmp.ym);
+    // los importes sin decimales (posible coma perdida en la foto) NO se marcan solos: hay que revisarlos
+    m.sel = !m.ingreso && !m.dup && !m.entero && (!m.fecha || m.fecha.slice(0, 7) === tmp.ym);
   }
 }
 /* categoría y reparto que se aplicarán a un movimiento: lo de la última vez con ese comercio, o la categoría por palabras */
@@ -1487,18 +1511,20 @@ function etiquetaRepartoCaptura(m, gr) {
 function etiquetasCaptura(m, gr) {
   const otroMes = m.fecha && m.fecha.slice(0, 7) !== tmp.ym;
   return [m.fecha ? fechaBonita(m.fecha) : t('capSinFecha'), m.ingreso ? t('capIngreso') : '',
-    m.dup ? t('capYaEsta') : '', otroMes ? t('capOtroMes') : '', etiquetaRepartoCaptura(m, gr)].filter(Boolean).join(' · ');
+    m.dup ? t('capYaEsta') : '', otroMes ? t('capOtroMes') : '',
+    m.entero && !m.ingreso ? t('capRevisaImporte') : '', etiquetaRepartoCaptura(m, gr)].filter(Boolean).join(' · ');
 }
 function htmlFilaCaptura(m, i, gr) {
   const etiquetas = etiquetasCaptura(m, gr);
-  return `<div class="cap-fila${m.sel ? '' : ' cap-off'}">
+  const dudoso = m.entero && !m.ingreso;
+  return `<div class="cap-fila${m.sel ? '' : ' cap-off'}${dudoso ? ' cap-dudoso' : ''}">
     <input type="checkbox" class="cap-check" data-action-check="mov-captura" data-idx="${i}" ${m.sel ? 'checked' : ''} aria-label="${esc(m.desc)}">
     <span class="cap-cuerpo">
       <input type="text" class="cap-desc" data-cap="desc" data-idx="${i}" maxlength="60" value="${esc(m.desc)}" autocomplete="off">
       <small>${esc(etiquetas)}</small>
     </span>
     <select class="cap-cat" data-cap="cat" data-idx="${i}" aria-label="${esc(t('categoria'))}">${CATEGORIAS.map(c => `<option value="${c[0]}"${c[0] === m.cat ? ' selected' : ''}>${c[0]}</option>`).join('')}</select>
-    <input type="text" class="cap-imp" data-cap="imp" data-idx="${i}" inputmode="decimal" value="${aDecimalMon(m.importe, gr.moneda)}" autocomplete="off">
+    <input type="text" class="cap-imp${dudoso ? ' cap-imp-dudoso' : ''}" data-cap="imp" data-idx="${i}" inputmode="decimal" value="${aDecimalMon(m.importe, gr.moneda)}" autocomplete="off">
   </div>`;
 }
 function pintarCapturas() {
@@ -1602,7 +1628,8 @@ function anadirCapturas() {
     // el reparto de la última vez con ese comercio; si no hay (o no cuadra), a medias
     let reparto = m.reparto && m.reparto.participantes.every(p => gr.miembros.includes(p)) ? m.reparto : null;
     let partes = reparto ? calcularPartes(reparto.tipo, reparto.participantes, reparto.datos, m.importe, tmp.pagadoPor) : null;
-    if (!partes) {
+    // si no cuadra, o si deja al que paga con todo (no contaría), se reparte a medias
+    if (!partes || (partes[tmp.pagadoPor] || 0) === m.importe) {
       reparto = { tipo: 'mitad', participantes: gr.miembros.slice(), datos: {} };
       partes = calcularPartes('mitad', gr.miembros, {}, m.importe, tmp.pagadoPor);
     }
@@ -2308,6 +2335,19 @@ const acciones = {
   // herramientas
   'abrir-totales': () => sheetTotales(),
   'abrir-recurrentes': () => sheetRecurrentes(),
+  'abrir-pagos': () => sheetPagos(grupoActivo),
+  'deshacer-pago': b => {
+    const id = b.dataset.id;
+    const p = estado.pagos.find(x => x.id === id);
+    if (!p) return;
+    sheetConfirmar('↩️ ' + t('confirmarDeshacer'), t('confirmarDeshacerSub', fmtMon(p.importe, (grupo(p.grupoId) || {}).moneda || monedaPareja())), t('deshacerPago'), () => {
+      estado.pagos = estado.pagos.filter(x => x.id !== id);
+      marcarBorrado(id); // lápida: también se borra en el otro móvil al sincronizar
+      guardar(); vibrar(12); render();
+      sheetPagos(tmp.pagosGrupoId);
+      toast(t('pagoDeshecho'));
+    });
+  },
   'alternar-recurrente': b => {
     const r = estado.recurrentes.find(x => x.id === b.dataset.id);
     if (r) { r.activo = !r.activo; r.mod = ahora(); guardar(); sheetRecurrentes(); }
@@ -2756,7 +2796,11 @@ document.addEventListener('change', e => {
       } else if (el.dataset.cap === 'cat') { m.cat = el.value; m.catManual = true; }
       else {
         const v = parseImporteMon(el.value, gr.moneda);
-        if (v && v > 0) m.importe = v; else el.value = aDecimalMon(m.importe, gr.moneda);
+        if (v && v > 0) {
+          m.importe = v;
+          // al corregir tú el importe deja de ser dudoso: quita el aviso y el color
+          if (m.entero && /[.,]/.test(el.value)) { m.entero = false; const fila = el.closest('.cap-fila'); if (fila) pintarCapturas(); }
+        } else el.value = aDecimalMon(m.importe, gr.moneda);
       }
       actualizarPieCaptura();
     }

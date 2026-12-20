@@ -225,8 +225,9 @@
   const RE_DECIMAL = new RegExp(`(${SIGNO}?)\\s*(\\d{1,3}(?:[.\\u00a0\\u202f]\\d{3})+[.,]\\d{2}|\\d+[.,]\\d{2})(?!\\d)`, 'g');
   const RE_NO_MOVIMIENTO = /\b(saldo|balance|disponible|l[ií]mite|total|resumen|dispuesto|gastado|este mes|pendiente de|ingresos del|gastos del|movimientos)\b/i;
   const RE_INGRESO = /\b(n[oó]mina|abono|ingreso|reembolso|devoluci[oó]n|transferencia recibida|recibido)\b/i;
-  // traspasos entre cuentas propias: no son un gasto compartido (el «+» se pierde a veces en la foto)
-  const RE_TRASPASO = /[\u2192\u2794\u27a4\u279c]|(^|\s)>(\s|$)|\btraspaso\b|\btransferencia\b|\bentre cuentas\b|tarjeta de cr[eé]dito/i;
+  // traspasos entre cuentas PROPIAS: no son un gasto compartido (el «+» se pierde a veces en la foto).
+  // Solo señales específicas: una «transferencia» o «tarjeta» sueltas pueden ser un gasto real, no un traspaso.
+  const RE_TRASPASO = /[\u2192\u2794\u27a4\u279c]|(^|\s)>(\s|$)|\btraspaso\b|\bentre cuentas\b/i;
 
   /* importe europeo de una cadena a céntimos: «1.234,56»→123456, «4,760»→476 (decimal con ruido),
      «1.234»→123400 (miles), «150»→15000, «2, 98»→298. El punto con 3 cifras es miles; la coma, decimales. */
@@ -251,7 +252,9 @@
     while (toks.length > 1) {
       const t = toks[0].replace(/[^A-Za-zÀ-ÿ0-9]/g, '');
       const quedaReal = toks.slice(1).some(x => /[A-Za-zÀ-ÿ]{3,}/.test(x));
-      if (quedaReal && (t.length <= 2 || /^\d+$/.test(t) || !/[A-Za-zÀ-ÿ]/.test(toks[0]))) toks.shift();
+      // quita una letra suelta o un token sin letras (basura del logo), pero conserva palabras reales
+      // de 2 letras («Go Fit», «La Tagliatella», «Oh My Cut»)
+      if (quedaReal && (t.length <= 1 || !/[A-Za-zÀ-ÿ]/.test(toks[0]))) toks.shift();
       else break;
     }
     const salida = [];
@@ -295,6 +298,9 @@
       const im = importes[importes.length - 1];
       const importe = valorEuropeo(im[2], factor);
       if (!(importe > 0) || importe > 100000000) continue;
+      // importe sin decimales: puede ser real («50 €») o una coma perdida por la foto («7,14»→«714»);
+      // se marca como dudoso para que en la revisión no entre solo y se vea de otro color
+      const entero = !/[.,]/.test(im[2]);
 
       // la descripción es la línea sin el importe
       let desc = limpiarComercio((linea.slice(0, im.index) + ' ' + linea.slice(im.index + im[0].length)));
@@ -304,7 +310,7 @@
 
       const signo = im[1];
       const ingreso = signo === '+' || (!signo && RE_INGRESO.test(desc)) || RE_TRASPASO.test(desc);
-      movs.push({ desc: desc.slice(0, 60), importe, fecha: fechaLinea || fechaActual, ingreso });
+      movs.push({ desc: desc.slice(0, 60), importe, fecha: fechaLinea || fechaActual, ingreso, entero });
       if (movs.length >= 200) break;
     }
     return movs;

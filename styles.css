@@ -935,3 +935,6 @@ input[type="checkbox"] { color-scheme: dark; }
   background: rgba(255, 211, 122, .14); border: 1px solid rgba(255, 211, 122, .4);
 }
 .detalle-tarde b { color: var(--oro); }
+/* ---------- v3: importe dudoso en capturas (posible coma perdida) ---------- */
+.cap-dudoso { border-color: rgba(255, 211, 122, .5); background: rgba(255, 211, 122, .07); }
+.cap-imp-dudoso { color: var(--oro); }
