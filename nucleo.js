@@ -281,6 +281,7 @@ function sanearEstado(bruto) {
         if (u > 0) { x.unit = u; if (it.peso === true) x.peso = true; }
         return x;
       }),
+      creadoEl: vISO(g.creadoEl) ? g.creadoEl : null, // cuándo se metió en la app (para marcar los apuntados tarde)
       mod: vISO(g.mod) ? g.mod : (vISO(g.creadoEl) ? g.creadoEl : ahora())
     });
   }
@@ -765,6 +766,11 @@ function reglaComercio(gid, desc) {
   }
   if (!categoria) categoria = porPalabras;
   return categoria || reparto ? { categoria, reparto, historial: previos.length > 0 } : null;
+}
+
+/* ¿se apuntó tarde? un gasto metido en un mes posterior al que ocurrió (p. ej. gasto de nov metido en dic) */
+function gastoApuntadoTarde(g) {
+  return !!(g.creadoEl && g.creadoEl.slice(0, 7) > g.fecha.slice(0, 7));
 }
 
 function etiquetaReparto(g) {

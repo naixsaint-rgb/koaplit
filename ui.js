@@ -555,6 +555,7 @@ function vGastos() {
         <span class="item-cuerpo">
           <span class="item-titulo">${esc(x.desc)}</span>
           <span class="item-sub">${emojiDe(x.pagadoPor)} ${t('pago', esc(nombre(x.pagadoPor)))} · ${etiquetaReparto(x)} · ${fechaBonita(x.fecha)}</span>
+          ${gastoApuntadoTarde(x) ? `<span class="chip-tarde">🕗 ${t('metidoEl', fechaBonita(x.creadoEl.slice(0, 10)))}</span>` : ''}
         </span>
         <span class="item-importe">${fmtMon(x.importe, g.moneda)}
           ${x.moneda !== g.moneda ? `<small>${fmtMon(x.importeOriginal, x.moneda)}</small>` : ''}
@@ -980,7 +981,7 @@ function guardarGasto() {
     if (g) Object.assign(g, base);
     toast(t('gastoActualizado'));
   } else {
-    estado.gastos.push(Object.assign({ id: uid() }, base));
+    estado.gastos.push(Object.assign({ id: uid(), creadoEl: ahora() }, base));
     toast(t('gastoAnadido'));
     const chk = $('#chk-recurrente');
     if (chk && chk.checked) {
@@ -1013,6 +1014,7 @@ function sheetDetalleGasto(g) {
       ${Object.entries(g.partes).map(([pid, parte]) => `
         <div class="detalle-fila"><span>· ${emojiDe(pid)} ${esc(nombre(pid))}</span><b class="num">${fmtMon(parte, gr.moneda)}</b></div>`).join('')}
       <div class="detalle-fila"><span>${t('fecha')}</span><b>${fechaBonita(g.fecha)}</b></div>
+      ${g.creadoEl ? `<div class="detalle-fila${gastoApuntadoTarde(g) ? ' detalle-tarde' : ''}"><span>${t('metido')}</span><b>${fechaBonita(g.creadoEl.slice(0, 10))}${gastoApuntadoTarde(g) ? ' 🕗' : ''}</b></div>` : ''}
       <div class="detalle-fila"><span>${t('categoria')}</span><b>${g.categoria} ${nombreCategoria(g.categoria)}</b></div>
       ${gr.id !== 'pareja' ? `<div class="detalle-fila"><span>${t('grupo')}</span><b>${gr.emoji} ${esc(nombreGrupo(gr))}</b></div>` : ''}
       ${g.items && g.items.length ? `<div class="detalle-fila"><span>${t('recibo')}</span><b>${t('articulos', g.items.length)}</b></div>` : ''}
@@ -1424,7 +1426,7 @@ function importarCSVConfirmar() {
       id: uid(), grupoId: gr.id, desc: f.desc, importe: f.importe, moneda: gr.moneda,
       importeOriginal: f.importe, tasa: 1, pagadoPor: tmp.pagadoPor, partes,
       reparto: { tipo: 'mitad', participantes: gr.miembros.slice(), datos: {} },
-      categoria: '📦', fecha: f.fecha, items: [], mod: ahora()
+      categoria: '📦', fecha: f.fecha, items: [], creadoEl: ahora(), mod: ahora()
     });
   }
   const n = csvFilas.length;
@@ -1607,7 +1609,7 @@ function anadirCapturas() {
     estado.gastos.push({
       id: uid(), grupoId: gr.id, desc: m.desc || nombreCategoria('📦'), tienda: detectarCadena(m.desc), importe: m.importe, moneda: gr.moneda,
       importeOriginal: m.importe, tasa: 1, pagadoPor: tmp.pagadoPor, partes, reparto,
-      categoria: m.cat || '📦', fecha, items: [], mod: ahora()
+      categoria: m.cat || '📦', fecha, items: [], creadoEl: ahora(), mod: ahora()
     });
   }
   const ym = tmp.ym;

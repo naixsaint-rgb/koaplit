@@ -68,6 +68,7 @@ es: {
   siReiniciar: 'Sí, a cero', metaReiniciada: '{0} vuelve a estar a cero ✨',
   // cada mes es una cuenta distinta
   tienda: 'Tienda (para comparar precios)', tiendaPlaceholder: 'Mercadona, Lidl…',
+  metido: 'Metido', metidoEl: 'metido el {0}',
   reglaAplicada: '✨ Categoría y reparto como la última vez', reglaSugerida: '✨ Categoría sugerida',
   gastoNeutro: 'Ojo: lo paga y se lo queda la misma persona, así que no cambia lo que se debe 🤔',
   esteMes: 'Este mes', esteMesEnPaz: 'Este mes estáis en paz 🕊️ — abajo hay meses anteriores sin cerrar',
