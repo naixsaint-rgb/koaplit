@@ -1485,12 +1485,14 @@ function capturaYaAnotada(gr, m) {
   return gastosDe(gr.id).some(g => g.importe === m.importe && (m.fecha ? g.fecha === m.fecha : g.fecha.slice(0, 7) === tmp.ym));
 }
 /* se marcan solos los gastos (no ingresos) de ese mes que aún no están anotados */
+/* importe dudoso: entero y GRANDE (≥100 €) — una coma perdida en la foto («7,14»→«714»→714,00).
+   Los redondos pequeños (10, 20, 50 €) son normales en la tarjeta y sí se marcan solos. */
+const capDudoso = m => m.entero && !m.ingreso && m.importe >= 10000;
 function preseleccionarCaptura(lista) {
   const gr = grupo(tmp.grupoId);
   for (const m of (lista || tmp.capMovs)) {
     m.dup = capturaYaAnotada(gr, m);
-    // los importes sin decimales (posible coma perdida en la foto) NO se marcan solos: hay que revisarlos
-    m.sel = !m.ingreso && !m.dup && !m.entero && (!m.fecha || m.fecha.slice(0, 7) === tmp.ym);
+    m.sel = !m.ingreso && !m.dup && !capDudoso(m) && (!m.fecha || m.fecha.slice(0, 7) === tmp.ym);
   }
 }
 /* categoría y reparto que se aplicarán a un movimiento: lo de la última vez con ese comercio, o la categoría por palabras */
@@ -1512,11 +1514,11 @@ function etiquetasCaptura(m, gr) {
   const otroMes = m.fecha && m.fecha.slice(0, 7) !== tmp.ym;
   return [m.fecha ? fechaBonita(m.fecha) : t('capSinFecha'), m.ingreso ? t('capIngreso') : '',
     m.dup ? t('capYaEsta') : '', otroMes ? t('capOtroMes') : '',
-    m.entero && !m.ingreso ? t('capRevisaImporte') : '', etiquetaRepartoCaptura(m, gr)].filter(Boolean).join(' · ');
+    capDudoso(m) ? t('capRevisaImporte') : '', etiquetaRepartoCaptura(m, gr)].filter(Boolean).join(' · ');
 }
 function htmlFilaCaptura(m, i, gr) {
   const etiquetas = etiquetasCaptura(m, gr);
-  const dudoso = m.entero && !m.ingreso;
+  const dudoso = capDudoso(m);
   return `<div class="cap-fila${m.sel ? '' : ' cap-off'}${dudoso ? ' cap-dudoso' : ''}">
     <input type="checkbox" class="cap-check" data-action-check="mov-captura" data-idx="${i}" ${m.sel ? 'checked' : ''} aria-label="${esc(m.desc)}">
     <span class="cap-cuerpo">
@@ -2799,7 +2801,7 @@ document.addEventListener('change', e => {
         if (v && v > 0) {
           m.importe = v;
           // al corregir tú el importe deja de ser dudoso: quita el aviso y el color
-          if (m.entero && /[.,]/.test(el.value)) { m.entero = false; const fila = el.closest('.cap-fila'); if (fila) pintarCapturas(); }
+          if (capDudoso(m) && /[.,]/.test(el.value)) { m.entero = false; pintarCapturas(); }
         } else el.value = aDecimalMon(m.importe, gr.moneda);
       }
       actualizarPieCaptura();

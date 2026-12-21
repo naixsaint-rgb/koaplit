@@ -219,8 +219,12 @@
   }
 
   const SIGNO = '[-+\u2212\u2013\u2014]';
-  // importe pegado a un símbolo de moneda: lo más fiable en una app de tarjeta (acepta enteros «50 €»)
-  const RE_CON_SIMBOLO = new RegExp(`(${SIGNO}?)\\s*(\\d[\\d.,\\u00a0\\u202f]*?\\d|\\d)\\s*(?:€|eur\\b|euros?\\b|\\$|£)`, 'gi');
+  const NUM = '(\\d[\\d.,\\u00a0\\u202f]*?\\d|\\d)';
+  // importe con el símbolo de moneda DETRÁS: lo más fiable en una app de tarjeta (acepta enteros «50 €»)
+  const RE_CON_SIMBOLO = new RegExp(`(${SIGNO}?)\\s*${NUM}\\s*(?:€|eur\\b|euros?\\b|\\$|£)`, 'gi');
+  // símbolo DELANTE del número: «€3,40», «-€50» (algunas apps lo ponen así). Número ávido: no hay
+  // símbolo detrás que lo cierre, así que debe tomar todas las cifras («3,40», no «3,4»).
+  const RE_SIMBOLO_ANTES = new RegExp(`(?:€|\\$|£)\\s*(${SIGNO}?)\\s*(\\d[\\d.,\\u00a0\\u202f]*\\d|\\d)`, 'gi');
   // respaldo: importe con 2 decimales aunque no haya símbolo (algunos listados)
   const RE_DECIMAL = new RegExp(`(${SIGNO}?)\\s*(\\d{1,3}(?:[.\\u00a0\\u202f]\\d{3})+[.,]\\d{2}|\\d+[.,]\\d{2})(?!\\d)`, 'g');
   const RE_NO_MOVIMIENTO = /\b(saldo|balance|disponible|l[ií]mite|total|resumen|dispuesto|gastado|este mes|pendiente de|ingresos del|gastos del|movimientos)\b/i;
@@ -284,6 +288,7 @@
       if (f) { fechaLinea = f.fecha; linea = f.resto.replace(/\s+/g, ' ').trim(); }
 
       let importes = [...linea.matchAll(RE_CON_SIMBOLO)];
+      if (!importes.length) importes = [...linea.matchAll(RE_SIMBOLO_ANTES)];
       if (!importes.length) importes = [...linea.matchAll(RE_DECIMAL)];
       if (!importes.length) {
         // sin importe: cabecera de fecha, o nombre del comercio con el importe en otra línea

@@ -1,5 +1,5 @@
 /* KOAPLIT — service worker v2 */
-const CACHE = 'koaplit-v2.5.2';
+const CACHE = 'koaplit-v2.5.3';
 const ARCHIVOS = [
   './',
   './index.html',
@@ -10,8 +10,8 @@ const ARCHIVOS = [
   './graficos.js?v=201',
   './sync.js?v=212',
   './notificaciones.js?v=204',
-  './ocr.js?v=207',
-  './ui.js?v=216',
+  './ocr.js?v=208',
+  './ui.js?v=217',
   './vendor/mqtt.min.js',
   './vendor/qrcode.min.js',
   './manifest.webmanifest',
