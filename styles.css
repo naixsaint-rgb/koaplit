@@ -942,3 +942,9 @@ input[type="checkbox"] { color-scheme: dark; }
 .item-prestamo { margin-bottom: 0; }
 .prestamo-acciones { display: flex; gap: 8px; margin: 2px 0 10px; padding-left: 4px; }
 .prestamo-acciones .btn-suave { padding: 7px 14px; font-size: 13.5px; }
+/* ---------- v3: foto en préstamos ---------- */
+.prestamo-thumb { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; flex: none; border: 1px solid var(--linea); }
+.prestamo-foto-wrap { position: relative; display: inline-block; margin-bottom: 10px; }
+.prestamo-foto-wrap img { max-width: 100%; max-height: 220px; border-radius: var(--radio-s); display: block; }
+.prestamo-foto-x { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; background: rgba(11,22,38,.78); color: var(--nieve); border: 1px solid var(--linea); font-size: 14px; }
+.prestamo-foto-full { width: 100%; border-radius: var(--radio-s); margin-top: 4px; }

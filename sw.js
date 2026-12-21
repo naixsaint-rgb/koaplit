@@ -1,17 +1,17 @@
 /* KOAPLIT — service worker v2 */
-const CACHE = 'koaplit-v2.6.0';
+const CACHE = 'koaplit-v2.6.1';
 const ARCHIVOS = [
   './',
   './index.html',
-  './styles.css?v=214',
+  './styles.css?v=215',
   './fonts.css?v=204',
-  './i18n.js?v=211',
-  './nucleo.js?v=211',
+  './i18n.js?v=212',
+  './nucleo.js?v=212',
   './graficos.js?v=201',
   './sync.js?v=213',
   './notificaciones.js?v=204',
   './ocr.js?v=208',
-  './ui.js?v=218',
+  './ui.js?v=219',
   './vendor/mqtt.min.js',
   './vendor/qrcode.min.js',
   './manifest.webmanifest',

@@ -162,7 +162,7 @@ function estadoInicial() {
     mesesLiquidados: {},// {"liq·grupoId·YYYY-MM": {por, fecha, mod}} — meses saldados; NO borran gastos, solo marcan "en paz"
     listaCompra: [],// {id, grupoId, texto, categoria, hecho, creadoPor, hechoPor, mod}
     precios: [],    // {id, nombre, tienda, importe, fecha, creadoPor, mod} — precios anotados a mano para comparar tiendas
-    prestamos: [],  // {id, de, para, importe, fecha, nota, devoluciones[{id,importe,fecha,creadoEl}], creadoEl, mod} — dinero prestado entre la pareja (aparte de los gastos)
+    prestamos: [],  // {id, de, para, importe, fecha, nota, foto, devoluciones[{id,importe,fecha,creadoEl}], creadoEl, mod} — dinero prestado entre la pareja (aparte de los gastos)
     borrados: {}    // {id: iso} — lápidas para sincronización
   };
 }
@@ -456,6 +456,7 @@ function sanearEstado(bruto) {
     e.prestamos.push({
       id: pr.id, de, para, importe: imp,
       fecha: vFecha(pr.fecha) ? pr.fecha : hoyISO(), nota: pr.nota ? sTx(pr.nota, 60) : '',
+      foto: vDataUrlImagen(pr.foto) ? pr.foto : '',
       devoluciones, creadoEl: vISO(pr.creadoEl) ? pr.creadoEl : ahora(), mod: vISO(pr.mod) ? pr.mod : ahora()
     });
     if (e.prestamos.length >= 300) break;

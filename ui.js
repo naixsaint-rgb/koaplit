@@ -1208,7 +1208,7 @@ function sheetPrestamos() {
   const filaPrestamo = p => {
     const pend = pendientePrestamo(p), dev = devueltoPrestamo(p);
     return `<div class="item-linea item-prestamo">
-      <span class="item-icono">🪙</span>
+      ${p.foto ? `<img class="prestamo-thumb" src="${p.foto}" data-action="ver-foto-prestamo" data-id="${p.id}" alt="foto">` : `<span class="item-icono">🪙</span>`}
       <span class="item-cuerpo">
         <span class="item-titulo">${emojiDe(p.de)} ${esc(nombre(p.de))} → ${esc(nombre(p.para))} ${emojiDe(p.para)}</span>
         <span class="item-sub">${p.nota ? esc(p.nota) + ' · ' : ''}${fechaBonita(p.fecha)}${dev > 0 ? ' · ' + t('prestDevuelto', fmt(dev), fmt(p.importe)) : ''}</span>
@@ -1217,6 +1217,7 @@ function sheetPrestamos() {
     </div>
     <div class="prestamo-acciones">
       <button class="btn-suave" data-action="devolver-prestamo" data-id="${p.id}">${t('prestDevolver')}</button>
+      <button class="btn-suave" data-action="foto-prestamo-exist" data-id="${p.id}">📷 ${p.foto ? t('prestCambiarFoto') : t('prestAnadirFoto')}</button>
       <button class="btn-suave btn-peligro" data-action="eliminar-prestamo" data-id="${p.id}" aria-label="${esc(t('eliminar'))}">🗑️</button>
     </div>`;
   };
@@ -1228,6 +1229,7 @@ function sheetPrestamos() {
       <div class="balance-etiqueta">${t('prestamos')}</div>${resumen}
     </div>
     <button class="btn-principal btn-bloque" data-action="nuevo-prestamo">＋ ${t('prestNuevo')}</button>
+    <input type="file" id="foto-prestamo-exist" accept="image/*" hidden>
     ${abiertos.length ? `<div class="subtitulo">${t('prestAbiertos')}</div>` + abiertos.map(filaPrestamo).join('') : `<p class="nota-form" style="margin-top:14px">${t('prestVacio')}</p>`}
     ${saldados.length ? `<div class="subtitulo">${t('prestSaldados')}</div>` + saldados.map(p => `
       <div class="item-linea">
@@ -1257,10 +1259,23 @@ function sheetNuevoPrestamo() {
     </div>
     <div class="campo"><label for="fecha-prestamo">${t('fecha')}</label>
       <input id="fecha-prestamo" type="date" value="${hoyISO()}"></div>
+    <div class="campo">
+      <label>${t('prestFoto')}</label>
+      <div id="prestamo-foto-prev"></div>
+      <button type="button" class="btn-suave btn-bloque" data-action="elegir-foto-prestamo">📷 ${t('prestAnadirFoto')}</button>
+    </div>
     <p class="error-form" id="error-form" hidden></p>
     <button class="btn-principal btn-bloque" data-action="guardar-prestamo">${t('prestNuevo')} ✓</button>
+    <input type="file" id="foto-prestamo-nueva" accept="image/*" hidden>
   `);
   setTimeout(() => { const el = $('#imp-prestamo'); if (el) el.focus(); }, 350);
+}
+function pintarFotoPrestamoPrev() {
+  const z = $('#prestamo-foto-prev');
+  if (!z) return;
+  z.innerHTML = tmp.fotoPrestamo
+    ? `<div class="prestamo-foto-wrap"><img src="${tmp.fotoPrestamo}" alt="foto"><button type="button" class="prestamo-foto-x" data-action="quitar-foto-nueva" aria-label="Quitar">✕</button></div>`
+    : '';
 }
 function guardarPrestamo() {
   const imp = parseImporteMon($('#imp-prestamo').value, monedaPareja());
@@ -1269,10 +1284,45 @@ function guardarPrestamo() {
   const fecha = /^\d{4}-\d{2}-\d{2}$/.test($('#fecha-prestamo').value) ? $('#fecha-prestamo').value : hoyISO();
   estado.prestamos.push({
     id: uid(), de, para: elOtro(de), importe: imp, fecha,
-    nota: $('#nota-prestamo').value.trim().slice(0, 60), devoluciones: [], creadoEl: ahora(), mod: ahora()
+    nota: $('#nota-prestamo').value.trim().slice(0, 60), foto: tmp.fotoPrestamo || '', devoluciones: [], creadoEl: ahora(), mod: ahora()
   });
   guardar(); vibrar(12); sheetPrestamos();
   toast(t('prestCreado'));
+}
+
+/* comprime y guarda la foto de un préstamo (nuevo = en tmp; existente = en el préstamo) */
+async function procesarFotoPrestamo(archivo, destino) {
+  toast('Preparando la foto… 🖼️');
+  try {
+    const dataUrl = await comprimirImagen(archivo);
+    if (destino === 'nueva') {
+      tmp.fotoPrestamo = dataUrl;
+      pintarFotoPrestamoPrev();
+    } else {
+      const p = estado.prestamos.find(x => x.id === destino);
+      if (!p) return;
+      p.foto = dataUrl; p.mod = ahora();
+      guardar(); sheetPrestamos();
+    }
+    toast(t('prestFotoPuesta'));
+  } catch (_) {
+    toast(t('prestFotoError'));
+  }
+}
+function sheetVerFotoPrestamo(id) {
+  const p = estado.prestamos.find(x => x.id === id);
+  if (!p || !p.foto) return;
+  abrirSheet(`
+    <h3 class="sheet-titulo">🪙 ${esc(p.nota || fmt(p.importe))}
+      <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
+    </h3>
+    <img class="prestamo-foto-full" src="${p.foto}" alt="foto del préstamo">
+    <div class="acciones-sheet" style="margin-top:12px">
+      <button class="btn-suave btn-peligro" data-action="quitar-foto-prestamo" data-id="${p.id}">🗑️ ${t('prestQuitarFoto')}</button>
+      <button class="btn-principal" data-action="foto-prestamo-exist" data-id="${p.id}">📷 ${t('prestCambiarFoto')}</button>
+    </div>
+    <input type="file" id="foto-prestamo-exist" accept="image/*" hidden>
+  `);
 }
 
 function sheetDevolver(id) {
@@ -2505,6 +2555,17 @@ const acciones = {
   'devolver-prestamo': b => sheetDevolver(b.dataset.id),
   'devolucion-todo': b => { const el = $('#imp-devolucion'); if (el) el.value = aDecimalMon(+b.dataset.valor, monedaPareja()); },
   'guardar-devolucion': () => guardarDevolucion(),
+  'elegir-foto-prestamo': () => { tmp.fotoDestino = 'nueva'; const f = $('#foto-prestamo-nueva'); if (f) f.click(); },
+  'quitar-foto-nueva': () => { tmp.fotoPrestamo = ''; pintarFotoPrestamoPrev(); },
+  'foto-prestamo-exist': b => { tmp.fotoDestino = b.dataset.id; const f = $('#foto-prestamo-exist'); if (f) f.click(); },
+  'ver-foto-prestamo': b => sheetVerFotoPrestamo(b.dataset.id),
+  'quitar-foto-prestamo': b => {
+    const p = estado.prestamos.find(x => x.id === b.dataset.id);
+    if (!p) return;
+    p.foto = ''; p.mod = ahora();
+    guardar(); sheetPrestamos();
+    toast(t('prestFotoQuitada'));
+  },
   'eliminar-prestamo': b => {
     const id = b.dataset.id;
     sheetConfirmar('🗑️ ' + t('prestEliminar'), t('prestEliminarSub'), t('eliminar'), () => {
@@ -2901,6 +2962,16 @@ document.addEventListener('change', e => {
     const f = el.files[0];
     el.value = '';
     if (f) procesarPortadaMes(f);
+  }
+  if (el.id === 'foto-prestamo-nueva') {
+    const f = el.files[0];
+    el.value = '';
+    if (f) procesarFotoPrestamo(f, 'nueva');
+  }
+  if (el.id === 'foto-prestamo-exist') {
+    const f = el.files[0];
+    el.value = '';
+    if (f && tmp.fotoDestino && tmp.fotoDestino !== 'nueva') procesarFotoPrestamo(f, tmp.fotoDestino);
   }
   if (el.id === 'fotos-captura') {
     const fs = [...el.files];
