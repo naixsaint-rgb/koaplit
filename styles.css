@@ -938,3 +938,7 @@ input[type="checkbox"] { color-scheme: dark; }
 /* ---------- v3: importe dudoso en capturas (posible coma perdida) ---------- */
 .cap-dudoso { border-color: rgba(255, 211, 122, .5); background: rgba(255, 211, 122, .07); }
 .cap-imp-dudoso { color: var(--oro); }
+/* ---------- v3: préstamos ---------- */
+.item-prestamo { margin-bottom: 0; }
+.prestamo-acciones { display: flex; gap: 8px; margin: 2px 0 10px; padding-left: 4px; }
+.prestamo-acciones .btn-suave { padding: 7px 14px; font-size: 13.5px; }

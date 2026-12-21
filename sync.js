@@ -158,6 +158,17 @@
     res.recurrentes = fusionaColeccion('recurrentes');
     res.listaCompra = fusionaColeccion('listaCompra');
     res.precios = fusionaColeccion('precios');
+    // préstamos: LWW de campos + unión de devoluciones por id (como los aportes de las metas)
+    res.prestamos = fusionaColeccion('prestamos', (x, y) => {
+      const base = y.mod > x.mod ? Object.assign({}, y) : Object.assign({}, x);
+      const ids = new Set();
+      base.devoluciones = [];
+      for (const d of [...x.devoluciones, ...y.devoluciones]) {
+        if (!ids.has(d.id)) { ids.add(d.id); base.devoluciones.push(d); }
+      }
+      base.devoluciones.sort((p, q) => String(p.creadoEl).localeCompare(String(q.creadoEl)) || String(p.id).localeCompare(String(q.id)));
+      return base;
+    });
     res.portadasMes = fusionaDiccionario('portadasMes');
     res.mesesLiquidados = fusionaDiccionario('mesesLiquidados');
 

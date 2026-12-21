@@ -385,6 +385,11 @@ function vInicio() {
       <span class="acceso-icono">🎁</span>
       <span class="acceso-texto">Resumen del año</span>
     </button>
+    <button type="button" class="acceso-rapido" data-action="abrir-prestamos">
+      <span class="acceso-icono">🪙</span>
+      <span class="acceso-texto">${t('prestamos')}</span>
+      ${prestamosAbiertos().length ? `<span class="acceso-badge">${prestamosAbiertos().length}</span>` : ''}
+    </button>
   </div>`;
 
   h += `<div class="subtitulo">${t('metasEnMarcha')}</div>`;
@@ -1188,6 +1193,126 @@ function sheetRecurrentes() {
 }
 
 /* ---------- hoja: lista de la compra ---------- */
+/* ---------- hoja: préstamos (dinero que uno le deja a otro, aparte de los gastos) ---------- */
+function sheetPrestamos() {
+  const neto = netoPrestamosA();
+  const abiertos = prestamosAbiertos().sort((a, b) => String(b.mod).localeCompare(String(a.mod)));
+  const saldados = estado.prestamos.filter(prestamoSaldado).sort((a, b) => String(b.mod).localeCompare(String(a.mod))).slice(0, 10);
+  let resumen;
+  if (neto === 0) resumen = `<div class="balance-cifra">🕊️</div><div class="balance-cero">${t('prestEnPaz')}</div>`;
+  else {
+    const deudor = neto > 0 ? 'b' : 'a', acreedor = elOtro(deudor);
+    resumen = `<div class="balance-cifra ${deudor === 'b' ? 'positivo' : 'negativo'}">${fmt(Math.abs(neto))}</div>
+      <div class="balance-quien">${emojiDe(deudor)} ${t('leDebe', '<b>' + esc(nombre(deudor)) + '</b>', '<b>' + esc(nombre(acreedor)) + '</b>')} ${emojiDe(acreedor)}</div>`;
+  }
+  const filaPrestamo = p => {
+    const pend = pendientePrestamo(p), dev = devueltoPrestamo(p);
+    return `<div class="item-linea item-prestamo">
+      <span class="item-icono">🪙</span>
+      <span class="item-cuerpo">
+        <span class="item-titulo">${emojiDe(p.de)} ${esc(nombre(p.de))} → ${esc(nombre(p.para))} ${emojiDe(p.para)}</span>
+        <span class="item-sub">${p.nota ? esc(p.nota) + ' · ' : ''}${fechaBonita(p.fecha)}${dev > 0 ? ' · ' + t('prestDevuelto', fmt(dev), fmt(p.importe)) : ''}</span>
+      </span>
+      <span class="item-importe">${fmt(pend)}</span>
+    </div>
+    <div class="prestamo-acciones">
+      <button class="btn-suave" data-action="devolver-prestamo" data-id="${p.id}">${t('prestDevolver')}</button>
+      <button class="btn-suave btn-peligro" data-action="eliminar-prestamo" data-id="${p.id}" aria-label="${esc(t('eliminar'))}">🗑️</button>
+    </div>`;
+  };
+  abrirSheet(`
+    <h3 class="sheet-titulo">🪙 ${t('prestamos')}
+      <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
+    </h3>
+    <div class="carta carta-balance" style="margin-bottom:14px">
+      <div class="balance-etiqueta">${t('prestamos')}</div>${resumen}
+    </div>
+    <button class="btn-principal btn-bloque" data-action="nuevo-prestamo">＋ ${t('prestNuevo')}</button>
+    ${abiertos.length ? `<div class="subtitulo">${t('prestAbiertos')}</div>` + abiertos.map(filaPrestamo).join('') : `<p class="nota-form" style="margin-top:14px">${t('prestVacio')}</p>`}
+    ${saldados.length ? `<div class="subtitulo">${t('prestSaldados')}</div>` + saldados.map(p => `
+      <div class="item-linea">
+        <span class="item-icono">✅</span>
+        <span class="item-cuerpo"><span class="item-titulo tachado">${emojiDe(p.de)} ${esc(nombre(p.de))} → ${esc(nombre(p.para))}</span>
+          <span class="item-sub">${p.nota ? esc(p.nota) + ' · ' : ''}${fmt(p.importe)} · ${fechaBonita(p.fecha)}</span></span>
+        <button class="btn-icono" data-action="eliminar-prestamo" data-id="${p.id}" aria-label="${esc(t('eliminar'))}">✕</button>
+      </div>`).join('') : ''}
+    <p class="nota-form" style="margin-top:14px">${t('prestNota')}</p>
+  `);
+}
+
+function sheetNuevoPrestamo() {
+  tmp = { de: disp.yo || 'a' };
+  abrirSheet(`
+    <h3 class="sheet-titulo">🪙 ${t('prestNuevo')}
+      <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
+    </h3>
+    <div class="campo"><label>${t('prestQuienPresta')}</label>${segPersonas('seg-presta', ['a', 'b'], tmp.de, 'elegir-prestador')}</div>
+    <div class="campo campo-importe">
+      <label for="imp-prestamo">${t('importe')}</label>
+      <input id="imp-prestamo" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
+    </div>
+    <div class="campo">
+      <label for="nota-prestamo">${t('prestConcepto')}</label>
+      <input id="nota-prestamo" type="text" maxlength="60" placeholder="${esc(t('prestConceptoEj'))}" autocomplete="off">
+    </div>
+    <div class="campo"><label for="fecha-prestamo">${t('fecha')}</label>
+      <input id="fecha-prestamo" type="date" value="${hoyISO()}"></div>
+    <p class="error-form" id="error-form" hidden></p>
+    <button class="btn-principal btn-bloque" data-action="guardar-prestamo">${t('prestNuevo')} ✓</button>
+  `);
+  setTimeout(() => { const el = $('#imp-prestamo'); if (el) el.focus(); }, 350);
+}
+function guardarPrestamo() {
+  const imp = parseImporteMon($('#imp-prestamo').value, monedaPareja());
+  if (!imp || imp <= 0) return errorForm(t('importeInvalido'));
+  const de = tmp.de === 'b' ? 'b' : 'a';
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test($('#fecha-prestamo').value) ? $('#fecha-prestamo').value : hoyISO();
+  estado.prestamos.push({
+    id: uid(), de, para: elOtro(de), importe: imp, fecha,
+    nota: $('#nota-prestamo').value.trim().slice(0, 60), devoluciones: [], creadoEl: ahora(), mod: ahora()
+  });
+  guardar(); vibrar(12); sheetPrestamos();
+  toast(t('prestCreado'));
+}
+
+function sheetDevolver(id) {
+  const p = estado.prestamos.find(x => x.id === id);
+  if (!p) return;
+  const pend = pendientePrestamo(p);
+  tmp = { devPrestamoId: id };
+  abrirSheet(`
+    <h3 class="sheet-titulo">↩️ ${t('prestDevolver')}
+      <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
+    </h3>
+    <p style="color:var(--bruma);font-size:14.5px;margin-bottom:14px">
+      ${emojiDe(p.para)} <b style="color:var(--nieve)">${esc(nombre(p.para))}</b> ${t('prestDevuelveA')} <b style="color:var(--nieve)">${esc(nombre(p.de))}</b> ${emojiDe(p.de)} · ${t('falta')}: <b class="tinta-coral">${fmt(pend)}</b>
+    </p>
+    <div class="campo campo-importe">
+      <label for="imp-devolucion">${t('importe')}</label>
+      <input id="imp-devolucion" type="text" inputmode="decimal" value="${aDecimalMon(pend, monedaPareja())}" autocomplete="off">
+    </div>
+    <div class="campo"><div class="chips">
+      <button type="button" data-action="devolucion-todo" data-valor="${pend}">${t('prestTodo', fmt(pend))}</button>
+    </div></div>
+    <p class="error-form" id="error-form" hidden></p>
+    <button class="btn-principal btn-bloque" data-action="guardar-devolucion">${t('prestDevolver')} ✓</button>
+  `);
+  setTimeout(() => { const el = $('#imp-devolucion'); if (el) el.focus(); }, 350);
+}
+function guardarDevolucion() {
+  const p = estado.prestamos.find(x => x.id === tmp.devPrestamoId);
+  if (!p) return;
+  const pend = pendientePrestamo(p);
+  let imp = parseImporteMon($('#imp-devolucion').value, monedaPareja());
+  if (!imp || imp <= 0) return errorForm(t('importeInvalido'));
+  if (imp > pend) imp = pend; // no se puede devolver más de lo que falta
+  p.devoluciones.push({ id: uid(), importe: imp, fecha: hoyISO(), creadoEl: ahora() });
+  p.mod = ahora();
+  const saldado = prestamoSaldado(p);
+  guardar(); vibrar(12); sheetPrestamos();
+  toast(saldado ? t('prestSaldado') : t('prestDevolucionHecha', fmt(imp)));
+}
+
 function sheetListaCompra(grupoId) {
   const gid = grupoId || 'pareja';
   tmp.compraGrupoId = gid;
@@ -2373,6 +2498,22 @@ const acciones = {
 
   // lista de la compra
   'abrir-lista-compra': () => sheetListaCompra('pareja'),
+  'abrir-prestamos': () => sheetPrestamos(),
+  'nuevo-prestamo': () => sheetNuevoPrestamo(),
+  'elegir-prestador': b => { tmp.de = b.dataset.valor; marcarActivo(b); },
+  'guardar-prestamo': () => guardarPrestamo(),
+  'devolver-prestamo': b => sheetDevolver(b.dataset.id),
+  'devolucion-todo': b => { const el = $('#imp-devolucion'); if (el) el.value = aDecimalMon(+b.dataset.valor, monedaPareja()); },
+  'guardar-devolucion': () => guardarDevolucion(),
+  'eliminar-prestamo': b => {
+    const id = b.dataset.id;
+    sheetConfirmar('🗑️ ' + t('prestEliminar'), t('prestEliminarSub'), t('eliminar'), () => {
+      estado.prestamos = estado.prestamos.filter(x => x.id !== id);
+      marcarBorrado(id);
+      guardar(); render(); sheetPrestamos();
+      toast(t('prestEliminado'));
+    });
+  },
   'anadir-item-compra': () => anadirItemCompra(),
   'precios-item': b => sheetPreciosItem(b.dataset.id),
   'guardar-precio': () => guardarPrecio(),

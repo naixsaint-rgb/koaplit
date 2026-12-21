@@ -162,6 +162,7 @@ function estadoInicial() {
     mesesLiquidados: {},// {"liq·grupoId·YYYY-MM": {por, fecha, mod}} — meses saldados; NO borran gastos, solo marcan "en paz"
     listaCompra: [],// {id, grupoId, texto, categoria, hecho, creadoPor, hechoPor, mod}
     precios: [],    // {id, nombre, tienda, importe, fecha, creadoPor, mod} — precios anotados a mano para comparar tiendas
+    prestamos: [],  // {id, de, para, importe, fecha, nota, devoluciones[{id,importe,fecha,creadoEl}], creadoEl, mod} — dinero prestado entre la pareja (aparte de los gastos)
     borrados: {}    // {id: iso} — lápidas para sincronización
   };
 }
@@ -437,6 +438,27 @@ function sanearEstado(bruto) {
       creadoPor: hayPersona(p.creadoPor) ? p.creadoPor : 'a', mod: vISO(p.mod) ? p.mod : ahora()
     });
     if (e.precios.length >= 500) break;
+  }
+
+  // préstamos entre la pareja (dinero que uno deja a otro; aparte de los gastos del mes)
+  for (const pr of Array.isArray(b.prestamos) ? b.prestamos : []) {
+    if (!pr || !vId(pr.id)) continue;
+    const imp = sInt(pr.importe); if (imp <= 0) continue;
+    const de = hayPersona(pr.de) ? pr.de : 'a';
+    const para = hayPersona(pr.para) && pr.para !== de ? pr.para : (de === 'a' ? 'b' : 'a');
+    const devoluciones = [];
+    for (const d of Array.isArray(pr.devoluciones) ? pr.devoluciones : []) {
+      if (!d || !vId(d.id)) continue;
+      const di = sInt(d.importe); if (di <= 0) continue;
+      devoluciones.push({ id: d.id, importe: di, fecha: vFecha(d.fecha) ? d.fecha : hoyISO(), creadoEl: vISO(d.creadoEl) ? d.creadoEl : ahora() });
+      if (devoluciones.length >= 100) break;
+    }
+    e.prestamos.push({
+      id: pr.id, de, para, importe: imp,
+      fecha: vFecha(pr.fecha) ? pr.fecha : hoyISO(), nota: pr.nota ? sTx(pr.nota, 60) : '',
+      devoluciones, creadoEl: vISO(pr.creadoEl) ? pr.creadoEl : ahora(), mod: vISO(pr.mod) ? pr.mod : ahora()
+    });
+    if (e.prestamos.length >= 300) break;
   }
 
   // lápidas
@@ -771,6 +793,21 @@ function reglaComercio(gid, desc) {
 /* ¿se apuntó tarde? un gasto metido en un mes posterior al que ocurrió (p. ej. gasto de nov metido en dic) */
 function gastoApuntadoTarde(g) {
   return !!(g.creadoEl && g.creadoEl.slice(0, 7) > g.fecha.slice(0, 7));
+}
+
+/* ---------- préstamos entre la pareja ---------- */
+const devueltoPrestamo = p => p.devoluciones.reduce((s, d) => s + d.importe, 0);
+const pendientePrestamo = p => Math.max(0, p.importe - devueltoPrestamo(p));
+const prestamoSaldado = p => pendientePrestamo(p) <= 0;
+const prestamosAbiertos = () => estado.prestamos.filter(p => !prestamoSaldado(p));
+/* neto de préstamos desde 'a': + = b le debe a 'a'; - = 'a' le debe a b */
+function netoPrestamosA() {
+  let n = 0;
+  for (const p of estado.prestamos) {
+    const pend = pendientePrestamo(p);
+    if (p.de === 'a') n += pend; else if (p.para === 'a') n -= pend;
+  }
+  return n;
 }
 
 function etiquetaReparto(g) {
