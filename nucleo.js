@@ -390,6 +390,7 @@ function sanearEstado(bruto) {
       e.portadasMes[clave] = {
         dataUrl: v.dataUrl,
         subidoPor: hayPersona(v.subidoPor) ? v.subidoPor : 'a',
+        pos: Number.isFinite(+v.pos) ? Math.max(0, Math.min(100, Math.round(+v.pos))) : 50, // encuadre vertical %
         mod: vISO(v.mod) ? v.mod : ahora()
       };
       nPortadas++;
@@ -957,7 +958,13 @@ function totalesGrupo(gid) {
 /* ---------- foto de portada mensual ---------- */
 function portadaMes(grupoId, ym) { return estado.portadasMes[claveMes(grupoId, ym)] || null; }
 function guardarPortadaMes(grupoId, ym, dataUrl, miembro) {
-  estado.portadasMes[claveMes(grupoId, ym)] = { dataUrl, subidoPor: miembro, mod: ahora() };
+  estado.portadasMes[claveMes(grupoId, ym)] = { dataUrl, subidoPor: miembro, pos: 50, mod: ahora() };
+}
+function ajustarPortadaMes(grupoId, ym, pos) {
+  const p = portadaMes(grupoId, ym);
+  if (!p) return;
+  p.pos = Math.max(0, Math.min(100, Math.round(pos)));
+  p.mod = ahora();
 }
 function quitarPortadaMes(grupoId, ym) {
   const clave = claveMes(grupoId, ym);

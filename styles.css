@@ -948,3 +948,10 @@ input[type="checkbox"] { color-scheme: dark; }
 .prestamo-foto-wrap img { max-width: 100%; max-height: 220px; border-radius: var(--radio-s); display: block; }
 .prestamo-foto-x { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; background: rgba(11,22,38,.78); color: var(--nieve); border: 1px solid var(--linea); font-size: 14px; }
 .prestamo-foto-full { width: 100%; border-radius: var(--radio-s); margin-top: 4px; }
+/* ---------- v3: encuadre de la foto de mes ---------- */
+.portada-mes-ajustar {
+  position: absolute; top: 8px; right: 44px; width: 28px; height: 28px; border-radius: 10px;
+  background: rgba(11, 22, 38, .55); backdrop-filter: blur(4px); color: var(--nieve); font-size: 15px;
+}
+.portada-ajuste { height: 150px; margin: 10px 0 12px; }
+.rango-ajuste { width: 100%; accent-color: var(--menta); height: 28px; }

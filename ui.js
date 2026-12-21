@@ -457,11 +457,36 @@ function ultimaActividad(n) {
 }
 
 /* ---------- portada de mes ---------- */
+function sheetAjustarPortada(grupoId, ym) {
+  const p = portadaMes(grupoId, ym);
+  if (!p) return;
+  tmp = { ajusteGrupo: grupoId, ajusteYm: ym, ajustePos: p.pos != null ? p.pos : 50 };
+  abrirSheet(`
+    <h3 class="sheet-titulo">🖼️ ${t('ajustarFoto')}
+      <button class="btn-icono" data-action="cerrar-sheet" aria-label="✕">✕</button>
+    </h3>
+    <p class="nota-form">${t('ajustarFotoAyuda')}</p>
+    <div id="ajuste-portada-prev" class="portada-mes portada-ajuste" style="background-image:url('${p.dataUrl}');background-position:center ${tmp.ajustePos}%"></div>
+    <input id="ajuste-portada-rango" type="range" min="0" max="100" value="${tmp.ajustePos}" class="rango-ajuste" aria-label="${esc(t('ajustarFoto'))}">
+    <div class="chips" style="justify-content:center;margin-top:4px">
+      <button type="button" data-action="ajuste-portada-set" data-valor="0">${t('ajusteArriba')}</button>
+      <button type="button" data-action="ajuste-portada-set" data-valor="50">${t('ajusteCentro')}</button>
+      <button type="button" data-action="ajuste-portada-set" data-valor="100">${t('ajusteAbajo')}</button>
+    </div>
+    <button class="btn-principal btn-bloque" style="margin-top:14px" data-action="guardar-ajuste-portada">${t('guardar')}</button>
+  `);
+}
+function pintarAjustePortada() {
+  const prev = $('#ajuste-portada-prev');
+  if (prev) prev.style.backgroundPosition = 'center ' + tmp.ajustePos + '%';
+}
+
 function htmlPortadaMes(grupoId, ym) {
   const p = portadaMes(grupoId, ym);
   if (p) {
-    return `<div class="portada-mes" style="background-image:url('${p.dataUrl}')">
+    return `<div class="portada-mes" style="background-image:url('${p.dataUrl}');background-position:center ${p.pos != null ? p.pos : 50}%">
       <div class="portada-mes-velo"></div>
+      <button type="button" class="portada-mes-ajustar" data-action="ajustar-portada" data-grupo="${grupoId}" data-ym="${ym}" aria-label="${esc(t('ajustarFoto'))}">⇅</button>
       <button type="button" class="portada-mes-quitar" data-action="quitar-portada-mes" data-grupo="${grupoId}" data-ym="${ym}" aria-label="Quitar foto">✕</button>
     </div>`;
   }
@@ -2618,6 +2643,16 @@ const acciones = {
   'abrir-resumen-ano': () => sheetResumenAno('pareja'),
 
   // portada de mes
+  'ajustar-portada': b => sheetAjustarPortada(b.dataset.grupo, b.dataset.ym),
+  'ajuste-portada-set': b => {
+    tmp.ajustePos = +b.dataset.valor;
+    const r = $('#ajuste-portada-rango'); if (r) r.value = tmp.ajustePos;
+    pintarAjustePortada();
+  },
+  'guardar-ajuste-portada': () => {
+    ajustarPortadaMes(tmp.ajusteGrupo, tmp.ajusteYm, tmp.ajustePos);
+    guardar(); cerrarSheet(); render(); toast(t('fotoAjustada'));
+  },
   'subir-portada-mes': b => {
     tmp.portadaGrupoId = b.dataset.grupo;
     tmp.portadaYm = b.dataset.ym;
@@ -2882,6 +2917,7 @@ document.addEventListener('keydown', e => {
 
 document.addEventListener('input', e => {
   const el = e.target;
+  if (el.id === 'ajuste-portada-rango') { tmp.ajustePos = +el.value; pintarAjustePortada(); return; }
   if (el.id === 'buscador') {
     busqueda = el.value;
     // repinta solo la lista sin perder el foco
